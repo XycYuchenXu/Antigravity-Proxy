@@ -1,0 +1,67 @@
+{
+  "_version": 3,
+  "_comment": "复制为 etc/config.json 后修改。port=0 表示全部直连；type 可用 auto|socks5|http|mixed。",
+  "proxy": {
+    "host": "127.0.0.1",
+    "port": 7890,
+    "type": "auto",
+    "username": "",
+    "password": ""
+  },
+  "routing": {
+    "bypass_hosts": [
+      "localhost",
+      "127.0.0.1",
+      "0.0.0.0",
+      "::1",
+      "*.local",
+      "*.lan",
+      "169.254/16",
+      "192.168.0.0/16",
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "*.apple.com",
+      "*.icloud.com"
+    ],
+    "disable_quic": true
+  },
+  "targets": {
+    "desktop": true,
+    "gemini": true
+  },
+  "launch": {
+    "prefer": "auto",
+    "extra_flags": [],
+    "extra_env": {},
+    "direct_fallback": false,
+    "disable_updater": false,
+    "keychain_flags": true,
+    "update_watchdog": true,
+    "update_watchdog_grace": 120
+  },
+  "logging": {
+    "level": "info"
+  },
+  "gemini_sni": {
+    "auto_disable_on_quit": true
+  },
+  "ui": {
+    "language": "zh"
+  },
+  "tunnels": [
+    {
+      "id": "default",
+      "name": "默认",
+      "enabled": true,
+      "host": "remote.example.com",
+      "port": 22,
+      "user": "user",
+      "identity_file": "",
+      "remote_forward_port": 7897,
+      "local_proxy_port": 7897,
+      "keepalive_seconds": 30,
+      "control_persist": "12h",
+      "auto_reconnect": true
+    }
+  ]
+}

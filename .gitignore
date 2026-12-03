@@ -1,0 +1,24 @@
+# 构建产物
+dist/
+*.app
+
+# 运行时状态与日志（含本地状态/可能含服务器信息）
+var/
+*.log
+
+# 本机配置（含真实服务器地址/用户名，不入库；示例见 config.example.json）
+etc/config.json
+
+# 由 gui/build.sh 生成（含本机绝对路径）
+gui/Sources/Generated.swift
+
+# macOS / 编辑器
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# 备份
+*.bak
+*.bak-*
+
