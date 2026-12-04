@@ -44,6 +44,8 @@ SOCKS5/HTTP 代理，实现"只代理这个应用、免 TUN、免管理员"。�
 ——这正是 Windows 版用 `CreateProcess` 钩子做"子进程注入"所达到的效果，在 macOS 上
 由进程环境继承零成本完成。
 
+> 注：环境变量继承仅对**主动读取代理环境变量**的运行时有效；对于直接调用底层 `net.Dial` 的托管鉴权插件隧道或默认忽略环境变量的 MCP 运行时，属于共同边界，详见第 8 节。
+
 ## 3. 启动时的完整决策链
 
 ```bin/antigravity-proxy launch <target>
@@ -133,3 +135,12 @@ Gemini 是 Google 私有更新机制、无可公开查询的源；逆向私有 A
   环境变量链路支持认证。
 - **UDP**：禁用 QUIC 后，应用不会尝试 HTTP3；若未来出现必须走 QUIC 的功能，会退化为
   不可用而非泄漏（fail-closed）。
+- **Antigravity 后端插件隧道与 MCP 生态**：Antigravity 插件生态包含三类不同的网络路径，仅靠环境变量与系统代理无法 100% 覆盖：
+
+  | 插件后端类型 | 典型代表 | 读 macOS 系统代理 | 读 `HTTP(S)_PROXY` 环境变量 | 现状说明 |
+  |---|---|---|---|---|
+  | 托管鉴权 CLI 隧道 | `gdrive` / `gdocs` / `gslides` 等 | 否 | 否（底层直连 `dial tcp`） | 凭据隔离设计下请求经内置本地隧道转发，后端本地解析域名后直接 `net.Dial` 目标 IP:443（常见报错 `Backend error: dial tcp <IP>:443: i/o timeout`）；仅关闭 IPv6 仍会在 IPv4 直连超时 |
+  | 本地 `stdio` MCP / 脚本 | Node / Python / Go / Rust 子进程 | 基本否 | 视运行时而定 | Python `requests` 会读取；Node `undici`/`fetch` 默认不读（需 `NODE_USE_ENV_PROXY=1` 或显式 `ProxyAgent`） |
+  | 远程 HTTPS MCP / OAuth 刷新 | 宿主直连远端 MCP | Electron 栈读，原生后端常不读 | 视宿主实现而定 | 同样可能出现主界面通、部分插件超时 |
+
+  此外，Antigravity 官方文档中的 `sandboxProxy` 仅控制 CLI 终端沙箱，不作用于桌面端插件 OAuth 隧道；macOS 的 SIP + Hardened Runtime 也阻止了不改包前提下的 `DYLD_INSERT_LIBRARIES` `connect()` 拦截。用户侧如需覆盖此类流量，可在本地代理软件开启 **TUN 模式 + 规则分流（Rule）**（与本工具共存无冲突，同时解决本地 DNS 污染与 IPv6 超时），或使用 **Proxifier / Surge 增强模式（`PROCESS-NAME`）** 对 Antigravity 进程树做按进程透明代理。

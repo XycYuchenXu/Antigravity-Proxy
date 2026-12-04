@@ -2,7 +2,7 @@
 
 > 让 **Antigravity 桌面版** 与 **Gemini 桌面版** 在 macOS 上稳定走本地代理：只代理这两个应用，不接管系统流量，不修改应用包，不需要常驻 VPN/TUN。
 
-![platform](https://img.shields.io/badge/platform-macOS%20arm64-black) ![lang](https://img.shields.io/badge/Swift%20%2B%20Shell-no%20deps-blue) ![license](https://img.shields.io/badge/license-BSD--2--Clause-green) ![version](https://img.shields.io/badge/version-1.6.6-blue) ![release](https://img.shields.io/github/v/release/XycYuchenXu/Antigravity-Proxy?label=release)
+![platform](https://img.shields.io/badge/platform-macOS%20arm64-black) ![lang](https://img.shields.io/badge/Swift%20%2B%20Shell-no%20deps-blue) ![license](https://img.shields.io/badge/license-BSD--2--Clause-green) ![version](https://img.shields.io/badge/version-1.6.14-blue) ![release](https://img.shields.io/github/v/release/XycYuchenXu/Antigravity-Proxy?label=release)
 
 ---
 
@@ -49,6 +49,9 @@ flowchart LR
 | Gemini（原生 Swift） | 环境变量（绝不复制/重签名应用包） | `GRPC2` 走系统规则代理；可选 443 OAuth 透传通道 |
 
 此外：`--disable-quic` 防 UDP 绕过；`--use-mock-keychain --password-store=basic` 避免钥匙串弹窗；更新重启看护器在应用内更新重启后自动恢复代理。
+
+> [!NOTE]
+> **关于 Antigravity 后端插件与 MCP 流量**：本工具通过 `--proxy-server` 与环境变量覆盖主程序及遵循环境变量的子进程（如 `language_server`），但 Antigravity 的托管鉴权插件隧道（如 `gdrive` / `gdocs` / `gslides`）及部分 MCP 运行时会绕过环境变量与系统代理直接发起底层 TCP 连接。详见下方 [已知边界](#已知边界)。
 
 ## 快速开始
 
@@ -156,6 +159,10 @@ GUI 里点 **Antigravity / Gemini** 卡片的「启动」即可；「体检」�
 ## 已知边界
 
 - **WKWebView 内容**：Gemini 内的 WKWebView 流量按 macOS 系统代理走，环境变量与注入都到不了 WebContent 进程；核心 AI 请求（原生 gRPC/HTTP2）不受影响。
+- **Antigravity 后端插件隧道与 MCP 流量（重要）**：
+  - Antigravity 的托管鉴权插件 CLI（如 `gdrive`、`gdocs`、`gslides` 等）通过内置本地鉴权隧道转发请求，该后端在本地解析域名后直接发起底层 `dial tcp <IP>:443` 连接，**既不读取 `HTTP_PROXY`/`HTTPS_PROXY` 环境变量，也不读取 macOS 系统代理**；部分本地 `stdio` MCP 运行时（如 Node `fetch`/`undici` 未设置 `NODE_USE_ENV_PROXY=1` 时）同样默认忽略环境变量代理。
+  - 由于 macOS 启用了 SIP + Hardened Runtime，本工具坚持**零注入、不重签名应用包**原则，无法在进程内拦截此类底层直连。
+  - **用户侧应对方式**：在本地代理软件（如 Clash Verge / sing-box / Mihomo）开启 **TUN 模式 + 规则分流（Rule）**（国内与局域网流量仍直连，仅命中 Google/海外规则的流量经虚拟网卡走代理，与 `Antigravity Proxy` 共存无冲突）；或使用 Proxifier / Surge 增强模式按进程名仅转发 Antigravity 进程树至本地代理端口。详见 [docs/how-it-works.md](<docs/how-it-works.md>) 与 [docs/troubleshooting.md](<docs/troubleshooting.md>)。
 - **Chromium 侧 SOCKS5 认证**：`--proxy-server` 不支持带账号密码的 SOCKS5；环境变量链路支持认证。
 - **远端 SSH 隧道**：只绑定远端回环，不暴露到服务器所在网络；远端的代理环境写在 `~/.profile` 标记块中，可精确移除。详见 [docs/remote-ssh.md](<docs/remote-ssh.md>)。
 - **日志**：`~/Library/Application Support/AntigravityProxy/logs/`，只记录决策与探测，不含凭据。
