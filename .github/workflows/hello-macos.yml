@@ -1,8 +1,0 @@
-name: HelloMac
-on:
-  workflow_dispatch:
-jobs:
-  hi:
-    runs-on: macos-14
-    steps:
-      - run: sw_vers && swiftc --version | head -2

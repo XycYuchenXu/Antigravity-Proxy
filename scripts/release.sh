@@ -4,7 +4,8 @@
 # 用法：
 #   ./scripts/release.sh            # .zip + .dmg + SHA256SUMS.txt
 #   ./scripts/release.sh --pkg      # 额外生成系统安装包（.pkg，需管理员安装）
-#   ./scripts/release.sh --skip-build   # 复用已有 dist 构建
+#   ./scripts/release.sh --publish  # 构建后上传 GitHub Release，并删除本地产物
+#   ./scripts/release.sh --skip-build   # 复用已有构建
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,10 +14,13 @@ source "$AGP_ROOT/lib/common.sh"
 
 BUILD_PKG="0"
 SKIP_BUILD="0"
+PUBLISH="0"
+KEEP_ARTIFACTS="1"
 for arg in "$@"; do
   case "$arg" in
     --pkg) BUILD_PKG="1" ;;
     --skip-build) SKIP_BUILD="1" ;;
+    --publish) PUBLISH="1"; KEEP_ARTIFACTS="0" ;;
     -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "未知参数: $arg" >&2; exit 2 ;;
   esac
@@ -134,6 +138,24 @@ fi
 # ---------- 7. 校验和 ----------
 ( cd "$RELEASE_DIR" && shasum -a 256 $NAME.* | tee SHA256SUMS.txt >/dev/null )
 ok "已生成: dist/release/SHA256SUMS.txt"
+
+# ---------- 8. 可选：上传 GitHub Release（本地构建，云端只托管产物） ----------
+if [ "$PUBLISH" = "1" ]; then
+  GH="$(command -v gh || true)"
+  [ -n "$GH" ] || GH="/opt/homebrew/bin/gh"
+  [ -x "$GH" ] || die "未找到 gh CLI，无法发布"
+  TAG="v$VER"
+  info "发布 Release $TAG ..."
+  "$GH" release create "$TAG" "$RELEASE_DIR"/* \
+    --repo XycYuchenXu/Antigravity-Proxy \
+    --title "$TAG" --generate-notes >/dev/null 2>&1 \
+    || die "发布失败（检查 gh 登录或 tag 是否已存在）"
+  ok "已发布: https://github.com/XycYuchenXu/Antigravity-Proxy/releases/tag/$TAG"
+  if [ "$KEEP_ARTIFACTS" = "0" ]; then
+    rm -rf "$RELEASE_DIR"
+    ok "已删除本地构建产物（dist/release）"
+  fi
+fi
 
 echo
 echo "产物目录: $RELEASE_DIR"
