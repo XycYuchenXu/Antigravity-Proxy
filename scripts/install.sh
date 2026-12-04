@@ -56,12 +56,14 @@ if [ "$CONSENT" != "1" ]; then
   fi
 fi
 
-mkdir -p "$AGP_ROOT/dist"
+mkdir -p "$BUILD_DIR"
 
 # ---------- 0. 构建引擎产物（若缺失或源码更新） ----------
-GUI_BIN="$AGP_ROOT/dist/Antigravity Proxy.app/Contents/MacOS/AntigravityProxy"
-SNI_PROXY_BIN="$AGP_ROOT/dist/Antigravity Proxy.app/Contents/Helpers/agp-sni-proxy"
-SNI_HELPER_BIN="$AGP_ROOT/dist/Antigravity Proxy.app/Contents/Helpers/agp-sni-helper"
+BUILD_DIR="$(agp_build_dir)"
+APP_SRC="$BUILD_DIR/Antigravity Proxy.app"
+GUI_BIN="$APP_SRC/Contents/MacOS/AntigravityProxy"
+SNI_PROXY_BIN="$APP_SRC/Contents/Helpers/agp-sni-proxy"
+SNI_HELPER_BIN="$APP_SRC/Contents/Helpers/agp-sni-helper"
 NEEDS_BUILD="0"
 if [ ! -x "$GUI_BIN" ] || [ ! -x "$SNI_PROXY_BIN" ] || [ ! -x "$SNI_HELPER_BIN" ]; then
   NEEDS_BUILD="1"
@@ -129,13 +131,13 @@ else
 fi
 
 # ---------- 2. 清单（GUI 单应用；不再生成单目标启动器） ----------
-MANIFEST="$AGP_ROOT/dist/.agp-manifest.txt"
+MANIFEST="$BUILD_DIR/.agp-manifest.txt"
 : > "$MANIFEST"
 echo "$MANIFEST" >> "$MANIFEST"
-rm -rf "$AGP_ROOT/dist/Antigravity (Proxy).app" "$AGP_ROOT/dist/Gemini (Proxy).app"
+rm -rf "$BUILD_DIR/Antigravity (Proxy).app" "$BUILD_DIR/Gemini (Proxy).app"
 rm -rf "$HOME/Applications/Antigravity (Proxy).app" "$HOME/Applications/Gemini (Proxy).app" 2>/dev/null || true
-if [ -d "$AGP_ROOT/dist/Antigravity Proxy.app" ]; then
-  echo "$AGP_ROOT/dist/Antigravity Proxy.app" >> "$MANIFEST"
+if [ -d "$APP_SRC" ]; then
+  echo "$APP_SRC" >> "$MANIFEST"
 fi
 
 # ---------- 3. 安装到本机（--user = ~/Applications，--system = /Applications）----------
@@ -159,7 +161,7 @@ if [ "$MODE" != "repo" ]; then
 
   # 3.2 安装 app：引擎放进包内 Contents/Resources/engine（标准自包含，随 app 移动）
   rm -rf "$DEST"
-  cp -R "$AGP_ROOT/dist/Antigravity Proxy.app" "$DEST"
+  cp -R "$APP_SRC" "$DEST"
   ENGINE="$DEST/Contents/Resources/engine"
   rm -rf "$ENGINE"
   mkdir -p "$ENGINE/gui"
@@ -215,6 +217,6 @@ else
   ok "隔离安装完成（仅项目目录内）。"
   info "安装到本机: ./scripts/install.sh --system   （/Applications，推荐）"
   info "             ./scripts/install.sh --user     （~/Applications）"
-  info "启动方式: 双击 dist/Antigravity Proxy.app（GUI），或命令行 bin/antigravity-proxy launch [desktop|gemini]"
+  info "启动方式: 双击 \"$APP_SRC\"（GUI），或命令行 bin/antigravity-proxy launch [desktop|gemini]"
   info "体检: bin/antigravity-proxy doctor"
 fi

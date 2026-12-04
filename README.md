@@ -52,14 +52,14 @@ flowchart LR
 
 ## 快速开始
 
-```bash
-# 方式 A：本地构建并安装到 /Applications
-./scripts/install.sh --system --yes
-open "/Applications/Antigravity Proxy.app"
+    # 安装到 /Applications（本地构建，产物在临时目录）
+    ./scripts/install.sh --system --yes
 
-# 方式 B：生成 DMG / ZIP 分发包
-./scripts/release.sh        # dist/release/Antigravity-Proxy-<ver>.dmg 等
-```
+    # 只构建（产物在 $TMPDIR/agp-build，项目内不保留 .app）
+    ./gui/build.sh
+
+    # 本地生成发布包（可选；正常发布由 GitHub Actions 在 tag 推送时构建）
+    ./scripts/release.sh --pkg
 
 GUI 里点 **Antigravity / Gemini** 卡片的「启动」即可；「体检」运行 doctor，「代理设置」改端口与开关。
 
@@ -75,8 +75,11 @@ GUI 里点 **Antigravity / Gemini** 卡片的「启动」即可；「体检」�
 |---|---|---|
 | 系统位置（推荐） | `./scripts/install.sh --system` | `/Applications/Antigravity Proxy.app`，引擎在包内 |
 | 用户位置 | `./scripts/install.sh --user` | `~/Applications/Antigravity Proxy.app` |
-| 分发包 | `./scripts/release.sh [--pkg]` | `dist/release/*.zip`、`*.dmg`、`*.pkg`、`SHA256SUMS.txt` |
+| 分发包（云端） | 推送 tag v* | GitHub Actions 构建并发布 Release（zip/dmg/pkg + SHA256SUMS） |
+| 分发包（本地） | `./scripts/release.sh [--pkg]` | `dist/release/*.zip`、*.dmg、*.pkg、SHA256SUMS（仅开发用） |
 
+- 构建产物默认输出到 `$TMPDIR/agp-build`，项目目录内不保存 .app（避免 LaunchServices 收录多余副本）；
+  发布包由 GitHub Actions 在推送 tag 时构建；
 - 引擎放在 app 包内 `Contents/Resources/engine`（标准化自包含，随 app 移动），用户数据放 `~/Library/Application Support/AntigravityProxy/`；
 - DMG 内含 Applications 快捷方式与安装说明；未公证的 ad-hoc 签名首次打开需右键 → 打开，或 `xattr -dr com.apple.quarantine`；
 - 卸载：`./scripts/uninstall.sh --yes`（按清单还原）。
@@ -85,7 +88,7 @@ GUI 里点 **Antigravity / Gemini** 卡片的「启动」即可；「体检」�
 
 菜单栏 → **检查更新**：读取 GitHub Release 最新 tag 与当前版本比较，若更新则下载 Release 中名为 `Antigravity-Proxy-<ver>.zip` 的附件，原位替换应用并提示「立即重启」，**重启即生效**，不需要重新下载 pkg 或重走安装流程。
 
-- 前提：仓库发布了 Release，并上传了 zip 附件（`./scripts/release.sh` 会生成）；
+- 前提：仓库发布了 Release 且带 zip 附件（推送 tag `v*` 后由 GitHub Actions 自动构建，或用 `./scripts/release.sh` 本地生成后上传）；
 - 仓库地址可用环境变量 `AGP_UPDATE_REPO=owner/repo` 覆盖；
 - 若 Release 只有 dmg 没有 zip，会提示打开发布页手动下载。
 

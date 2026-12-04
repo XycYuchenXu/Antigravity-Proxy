@@ -87,7 +87,7 @@ SOCKS5/HTTP 代理，实现"只代理这个应用、免 TUN、免管理员"。�
 脚本立即返回 pid 并退出。需要观察应用实时输出时用 AGP_FOREGROUND=1 前台运行。
 脱离后应用的父进程是 launchd，不随任何 shell 生命周期结束。
 
-**GUI 架构**：GUI（dist/Antigravity Proxy.app，SwiftUI 编译产物）不重新实现任何业务逻辑，
+**GUI 架构**：GUI（SwiftUI 编译产物；本地构建到 $TMPDIR/agp-build，安装后位于 /Applications）不重新实现任何业务逻辑，
 全部操作通过调用 bin/antigravity-proxy 的子命令完成——launch / stop / doctor / status /
 config。这保证 GUI 与命令行行为永远一致（单一逻辑源），也让"GUI 为主、CLI 兼容"天然成立。
 GUI 运行时按「环境变量 `AGP_ROOT` > 本机安装树

@@ -29,11 +29,11 @@
 ./scripts/install.sh
 ```
 
-产物（全部在项目目录内）：
+构建产物（位于临时目录，项目内不保存 .app）：
 
 | 路径 | 内容 |
 |---|---|
-| `dist/Antigravity Proxy.app` | **GUI 应用**（推荐日常入口）：状态、双应用启动/退出/切回代理、doctor 体检、代理设置 |
+| `$TMPDIR/agp-build/Antigravity Proxy.app` | **GUI 构建产物**（临时目录；安装请用 install.sh） |
 
 配置与日志默认存放在用户目录：`~/Library/Application Support/AntigravityProxy/`
 （`config.json` / `logs/`）。项目目录内不保留本机数据，可安全移动或删除。
@@ -96,5 +96,5 @@ Antigravity/Gemini 应用包及其签名、macOS 系统代理设置、网络配�
 - **安装后能移动项目目录吗？** 引擎路径烘焙在入口内；移动后重跑 `install.sh --user` 刷新即可。
 - **`~/.local/bin` 不在 PATH？** 安装脚本只打印提示，不代改 `~/.zshrc`。想加自行加一行
   `export PATH="$HOME/.local/bin:$PATH"`；不加则始终用完整路径或 GUI。
-- **想装到 /Applications？** 手动把 `dist/Antigravity Proxy.app` 拖入 /Applications 即可
+- **想装到 /Applications？** 运行 `./scripts/install.sh --system`（或 `--user` 装到 ~/Applications）
   （可能需要管理员密码，属于用户自己的选择）；工具本身不代做，以保持零权限安装承诺。

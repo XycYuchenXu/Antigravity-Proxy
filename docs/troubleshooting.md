@@ -24,8 +24,8 @@ Gemini API 一栏若显示"区域受限"，请更换为家宽类型的节点（�
 
 ### 4. 双击 "Antigravity Proxy.app" 没反应
 
-- 终端手动执行看输出：`"dist/Antigravity Proxy.app/Contents/MacOS/AntigravityProxy"`；
-- 若提示已损坏/无法验证：`xattr -dr com.apple.quarantine "dist/Antigravity Proxy.app"`
+- 终端手动执行看输出：`"/Applications/Antigravity Proxy.app/Contents/MacOS/AntigravityProxy"`；
+- 若提示已损坏/无法验证：`xattr -dr com.apple.quarantine "/Applications/Antigravity Proxy.app"`
   （仅当项目文件来自压缩包下载时需要；本机生成的文件无隔离属性）；
 - 配置错误或参数异常时，也可用命令行 `bin/antigravity-proxy doctor` 看错误信息。
 

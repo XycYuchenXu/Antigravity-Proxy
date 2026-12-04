@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# gui/build.sh — 编译 GUI 应用并装配到 dist/Antigravity Proxy.app
-# 产物仅在项目 dist/ 内（隔离）；--user 安装由 scripts/install.sh 负责。
+# gui/build.sh — 编译 GUI 应用
+# 产物输出到临时构建目录（默认 ${TMPDIR}/agp-build），不再在项目里保留 .app；
+# 安装由 scripts/install.sh 负责，发布由 scripts/release.sh 负责。
 set -euo pipefail
 
 GUI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGP_ROOT="$(cd "$GUI_DIR/.." && pwd)"
-APP="$AGP_ROOT/dist/Antigravity Proxy.app"
+BUILD_DIR="${AGP_BUILD_DIR:-${TMPDIR:-/tmp}/agp-build}"
+APP="$BUILD_DIR/Antigravity Proxy.app"
 
 command -v swiftc >/dev/null 2>&1 || { echo "未找到 swiftc（需要 Xcode 或 Command Line Tools）" >&2; exit 1; }
 
-mkdir -p "$AGP_ROOT/dist" "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS"
 
 AGP_VERSION="$(sed -n 's/^AGP_VERSION="\([^"]*\)"/\1/p' "$AGP_ROOT/lib/common.sh" | head -n 1)"
 AGP_VERSION="${AGP_VERSION:-1.2.0}"

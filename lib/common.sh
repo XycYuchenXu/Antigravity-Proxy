@@ -3,7 +3,7 @@
 # 本文件被 bin/antigravity-proxy 与各包装器 source，不单独执行。
 
 AGP_CONFIG_DIR_USER="$HOME/Library/Application Support/AntigravityProxy"
-AGP_VERSION="1.6.12"
+AGP_VERSION="1.6.13"
 
 # ---------- 颜色 ----------
 if [ -t 1 ]; then
@@ -18,6 +18,13 @@ ok()    { printf '%s ✔%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
 warn()  { printf '%s !%s %s\n'  "$C_YELLOW" "$C_RESET" "$*"; }
 err()   { printf '%s ✘%s %s\n'  "$C_RED" "$C_RESET" "$*" >&2; }
 die()   { err "$*"; exit 1; }
+
+# 本地构建输出目录（默认在临时目录，避免项目里残留 .app 被 LaunchServices 收录）
+agp_build_dir() {
+  local d="${AGP_BUILD_DIR:-${TMPDIR:-/tmp}/agp-build}"
+  mkdir -p "$d" 2>/dev/null || true
+  printf '%s\n' "$d"
+}
 
 agp_log_file() {
   if [ -n "${AGP_LOG_DIR:-}" ]; then printf '%s\n' "$AGP_LOG_DIR"; return; fi

@@ -5,13 +5,21 @@
 
 AGP_SNI_BASE_DIR="/usr/local/lib/agp"
 AGP_SNI_HELPER="$AGP_SNI_BASE_DIR/agp-sni-helper"
-# 443 助手二进制所在目录：开发态在 dist/*.app/Contents/Helpers；
-# 安装后引擎位于 <App>.app/Contents/Resources/engine，助手在同级 Contents/Helpers。
+# 443 助手二进制所在目录：
+# - 安装后引擎位于 <App>.app/Contents/Resources/engine，助手在同级 Contents/Helpers；
+# - 开发态在临时构建目录 $(agp_build_dir)/Antigravity Proxy.app/Contents/Helpers（旧版可能在 dist/）。
 agp_sni_helpers_dir() {
-  local d="$AGP_ROOT/dist/Antigravity Proxy.app/Contents/Helpers"
-  if [ -x "$d/agp-sni-proxy" ] && [ -x "$d/agp-sni-helper" ]; then printf '%s\n' "$d"; return 0; fi
-  d="$(cd "$AGP_ROOT/../.." 2>/dev/null && pwd)/Helpers"
-  if [ -x "$d/agp-sni-proxy" ] && [ -x "$d/agp-sni-helper" ]; then printf '%s\n' "$d"; return 0; fi
+  local candidates d
+  candidates="$(cd "$AGP_ROOT/../.." 2>/dev/null && pwd)/Helpers"
+  candidates="$candidates
+$(agp_build_dir 2>/dev/null)/Antigravity Proxy.app/Contents/Helpers
+$AGP_ROOT/dist/Antigravity Proxy.app/Contents/Helpers"
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    if [ -x "$d/agp-sni-proxy" ] && [ -x "$d/agp-sni-helper" ]; then printf '%s\n' "$d"; return 0; fi
+  done <<EOF
+$candidates
+EOF
   printf '%s\n' "$AGP_ROOT/dist/Antigravity Proxy.app/Contents/Helpers"
 }
 

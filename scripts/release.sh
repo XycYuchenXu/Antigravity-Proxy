@@ -24,9 +24,10 @@ done
 
 VER="$AGP_VERSION"
 APP_NAME="Antigravity Proxy"
-SRC_APP="$AGP_ROOT/dist/$APP_NAME.app"
+SRC_APP="$(agp_build_dir)/$APP_NAME.app"
 RELEASE_DIR="$AGP_ROOT/dist/release"
-STAGE="$RELEASE_DIR/stage"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/agp-release.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
 NAME="Antigravity-Proxy-$VER"
 
 echo "=== 生成分发产物 $NAME （arm64 / ad-hoc 签名）==="
@@ -65,7 +66,7 @@ ditto -c -k --sequesterRsrc --keepParent "$BUNDLE" "$RELEASE_DIR/$NAME.zip"
 ok "已生成: dist/release/$NAME.zip"
 
 # ---------- 5. dmg（含 Applications 快捷方式与安装说明） ----------
-DMG_ROOT="$RELEASE_DIR/dmgroot"
+DMG_ROOT="$STAGE/dmgroot"
 rm -rf "$DMG_ROOT"
 mkdir -p "$DMG_ROOT"
 ditto "$BUNDLE" "$DMG_ROOT/$APP_NAME.app"
@@ -99,12 +100,12 @@ ok "已生成: dist/release/$NAME.dmg"
 
 # ---------- 6. 可选 pkg（系统安装包，装到 /Applications 并建立 CLI 链接） ----------
 if [ "$BUILD_PKG" = "1" ]; then
-  PKG_ROOT="$RELEASE_DIR/pkgroot"
+  PKG_ROOT="$STAGE/pkgroot"
   rm -rf "$PKG_ROOT"
   mkdir -p "$PKG_ROOT/Applications"
   ditto "$BUNDLE" "$PKG_ROOT/Applications/$APP_NAME.app"
 
-  PKG_SCRIPTS="$RELEASE_DIR/pkgscripts"
+  PKG_SCRIPTS="$STAGE/pkgscripts"
   rm -rf "$PKG_SCRIPTS"
   mkdir -p "$PKG_SCRIPTS"
   cat > "$PKG_SCRIPTS/postinstall" <<'POST'
