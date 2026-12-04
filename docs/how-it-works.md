@@ -84,10 +84,12 @@ SOCKS5/HTTP 代理，实现"只代理这个应用、免 TUN、免管理员"。�
 
 ## 5. 终端脱离与 GUI 架构
 
-**终端脱离**：launch 默认以 nohup + 后台 + disown 方式拉起应用——应用脱离终端会话，
-关闭终端窗口不影响运行；应用输出重定向到 var/log/app-<时间戳>-<目标>.log，
-脚本立即返回 pid 并退出。需要观察应用实时输出时用 AGP_FOREGROUND=1 前台运行。
-脱离后应用的父进程是 launchd，不随任何 shell 生命周期结束。
+**终端脱离与进程组隔离**：`launch` 默认通过 `/usr/bin/open -n -a ... --env ... --stdout ... --stderr ... --args ...`
+经 LaunchServices 拉起目标应用，并为 `update-watchdog.sh` 与长驻 SSH 隧道使用 `launchctl submit`
+交由 `launchd` 独立托管。这样目标应用、看护器与隧道各自拥有独立的 macOS Process Coalition，
+GUI 退出或应用内更新重启后不会因仍有存活子进程而把旧版留在 Dock（`exited-with-subordinates`）。
+应用输出重定向到 `~/Library/Application Support/AntigravityProxy/logs/app-<时间戳>-<目标>.log`，
+脚本立即返回 pid 并退出；需要观察应用实时输出时用 `AGP_FOREGROUND=1` 前台运行。
 
 **GUI 架构**：GUI（SwiftUI 编译产物；本地构建到 $TMPDIR/agp-build，安装后位于 /Applications）不重新实现任何业务逻辑，
 全部操作通过调用 bin/antigravity-proxy 的子命令完成——launch / stop / doctor / status /

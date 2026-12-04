@@ -2,7 +2,7 @@
 
 > 让 **Antigravity 桌面版** 与 **Gemini 桌面版** 在 macOS 上稳定走本地代理：只代理这两个应用，不接管系统流量，不修改应用包，不需要常驻 VPN/TUN。
 
-![platform](https://img.shields.io/badge/platform-macOS%20arm64-black) ![lang](https://img.shields.io/badge/Swift%20%2B%20Shell-no%20deps-blue) ![license](https://img.shields.io/badge/license-BSD--2--Clause-green) ![version](https://img.shields.io/badge/version-1.6.14-blue) ![release](https://img.shields.io/github/v/release/XycYuchenXu/Antigravity-Proxy?label=release)
+![platform](https://img.shields.io/badge/platform-macOS%20arm64-black) ![lang](https://img.shields.io/badge/Swift%20%2B%20Shell-no%20deps-blue) ![license](https://img.shields.io/badge/license-BSD--2--Clause-green) ![version](https://img.shields.io/badge/version-1.6.15-blue) ![release](https://img.shields.io/github/v/release/XycYuchenXu/Antigravity-Proxy?label=release)
 
 ---
 

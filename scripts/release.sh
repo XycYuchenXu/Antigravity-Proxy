@@ -158,8 +158,10 @@ if [ "$PUBLISH" = "1" ]; then
 fi
 
 echo
-echo "产物目录: $RELEASE_DIR"
-ls -lh "$RELEASE_DIR" | sed -n '2,20p'
-echo
+if [ -d "$RELEASE_DIR" ]; then
+  echo "产物目录: $RELEASE_DIR"
+  ls -lh "$RELEASE_DIR" | sed -n '2,20p'
+  echo
+fi
 info "提示：当前为 ad-hoc 签名、未公证；外发时首次打开需右键→打开，或 xattr -dr com.apple.quarantine"
 info "正式分发请使用 Developer ID 证书并 notarize（脚本中 codesign 行可替换）。"

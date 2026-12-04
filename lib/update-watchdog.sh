@@ -7,6 +7,7 @@
 # 参数: $1=AGP_ROOT  $2=target(desktop|gemini)  $3=原进程pid  $4=继承者观察秒数(默认120)
 # 说明: 若退出是用户经本工具 stop 主动所为（stop 标记文件），看护器直接退出不纠偏。
 set -u
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 
 AGP_ROOT="$1"
 target="$2"

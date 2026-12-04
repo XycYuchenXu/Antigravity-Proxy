@@ -315,22 +315,51 @@ EOF
       "$AGP_EXE" ${AGP_FLAG_ARR[@]+"${AGP_FLAG_ARR[@]}"} "$@"
   fi
 
-  # 默认脱离终端：nohup + 后台 + disown，应用独立于终端会话（关闭终端不影响应用）
-  nohup env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS ${AGP_ENV_ARR[@]+"${AGP_ENV_ARR[@]}"} \
-    "$AGP_EXE" ${AGP_FLAG_ARR[@]+"${AGP_FLAG_ARR[@]}"} "$@" >>"$app_log" 2>&1 </dev/null &
-  local app_pid="$!"
-  disown 2>/dev/null || true
-  agp_log "launched target=$target pid=$app_pid log=$app_log"
-  ok "已启动 $target [pid=$app_pid]"
+  # 默认通过 LaunchServices (/usr/bin/open) 拉起，分配独立 macOS Process Coalition，
+  # 避免 GUI 更新重启或退出时因目标应用仍在运行而残留旧版 Dock 图标 (exited-with-subordinates)
+  mkdir -p "$(dirname "$app_log")" 2>/dev/null || true
+  : >> "$app_log"
+  local pattern before_pids app_pid="" i p
+  pattern="$(agp_running_pattern "$target")"
+  before_pids="$(agp_running_pids "$pattern" | tr '\n' ' ')"
+  local open_args=("-n" "-a" "$AGP_APP_PATH" "--stdout" "$app_log" "--stderr" "$app_log")
+  local kv
+  for kv in ${AGP_ENV_ARR[@]+"${AGP_ENV_ARR[@]}"}; do
+    open_args+=("--env" "$kv")
+  done
+  if [ "${#AGP_FLAG_ARR[@]}" -gt 0 ] || [ "$#" -gt 0 ]; then
+    open_args+=("--args" ${AGP_FLAG_ARR[@]+"${AGP_FLAG_ARR[@]}"} "$@")
+  fi
+  env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS /usr/bin/open "${open_args[@]}" \
+    || die "启动 $target 失败（open 返回非零）"
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+    for p in $(agp_running_pids "$pattern"); do
+      case " $before_pids " in
+        *" $p "*) ;;
+        *) app_pid="$p"; break ;;
+      esac
+    done
+    [ -n "$app_pid" ] && break
+    sleep 0.2
+  done
+  agp_log "launched target=$target pid=${app_pid:-unknown} log=$app_log"
+  ok "已启动 $target [pid=${app_pid:-unknown}]"
 
   # 清除旧 stop 标记：本会话的退出不再被上一会话的 stop 视为用户主动退出
   local agp_state; agp_state="$(agp_state_dir)"
   rm -f "$agp_state/stop-$target.stamp"
-  # 更新重启看护：应用内置更新器重启后若丢失代理环境，自动纠正回代理模式
-  if [ "${AGP_UPDATE_WATCHDOG:-}" != "0" ] && [ "$(agp_cfg_get launch.update_watchdog true)" = "true" ]; then
+  # 更新重启看护：交由 launchd 独立托管（脱离 GUI coalition），应用内置更新器重启后若丢失代理环境，自动纠正回代理模式
+  if [ -n "$app_pid" ] && [ "${AGP_UPDATE_WATCHDOG:-}" != "0" ] && [ "$(agp_cfg_get launch.update_watchdog true)" = "true" ]; then
     local grace; grace="$(agp_cfg_get launch.update_watchdog_grace 120)"
-    nohup bash "$AGP_ROOT/lib/update-watchdog.sh" "$AGP_ROOT" "$target" "$app_pid" "$grace" >/dev/null 2>&1 </dev/null &
-    disown 2>/dev/null || true
+    local old_label wd_label="io.github.antigravity-proxy.watchdog.${target}.${app_pid}"
+    for old_label in $(launchctl list 2>/dev/null | awk -v p="io.github.antigravity-proxy.watchdog.${target}." '$1 == "-" && index($3, p) == 1 { print $3 }'); do
+      launchctl remove "$old_label" 2>/dev/null || true
+    done
+    launchctl remove "$wd_label" 2>/dev/null || true
+    if ! launchctl submit -l "$wd_label" -- /bin/bash "$AGP_ROOT/lib/update-watchdog.sh" "$AGP_ROOT" "$target" "$app_pid" "$grace" >/dev/null 2>&1; then
+      nohup bash "$AGP_ROOT/lib/update-watchdog.sh" "$AGP_ROOT" "$target" "$app_pid" "$grace" >/dev/null 2>&1 </dev/null &
+      disown 2>/dev/null || true
+    fi
   fi
   info "应用日志: $app_log （已脱离终端，可直接关闭终端窗口）"
 }

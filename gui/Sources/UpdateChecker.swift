@@ -211,16 +211,16 @@ final class AGPUpdateChecker {
 
     static func relaunch() {
         let target = Bundle.main.bundlePath
+        // 先降级为 accessory 释放旧实例 Dock 图标，再由 LaunchServices 拉起新版本
+        NSApp.setActivationPolicy(.accessory)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         p.arguments = ["-n", target]
         try? p.run()
-        // 先走正常退出；若被阻塞（例如处于 accessory 状态），1.8s 后强制结束旧进程，
-        // 避免旧版本以“app is running in the background”留在 Dock
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             NSApp.terminate(nil)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             exit(0)
         }
     }

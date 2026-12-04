@@ -3,7 +3,7 @@
 # 本文件被 bin/antigravity-proxy 与各包装器 source，不单独执行。
 
 AGP_CONFIG_DIR_USER="$HOME/Library/Application Support/AntigravityProxy"
-AGP_VERSION="1.6.14"
+AGP_VERSION="1.6.15"
 
 # ---------- 颜色 ----------
 if [ -t 1 ]; then

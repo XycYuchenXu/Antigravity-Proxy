@@ -152,6 +152,10 @@ agp_tunnel_build_args() {
    AGP_SSH_ARGS+=(-R "127.0.0.1:$AGP_T_REMOTE_FORWARD_PORT:127.0.0.1:$AGP_T_LOCAL_PROXY_PORT")
 }
 
+agp_tunnel_launchd_label() {
+   printf 'io.github.antigravity-proxy.tunnel.%s\n' "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"
+}
+
 agp_tunnel_master_info() {
    local cm
    cm="$(agp_tunnel_cm_path)"
@@ -207,15 +211,30 @@ agp_tunnel_one_start() {
    fi
    agp_tunnel_build_args
    agp_log "tunnel start id=$AGP_T_ID target=$(agp_tunnel_target) remote_fwd=$AGP_T_REMOTE_FORWARD_PORT"
-   ssh -f -N ${AGP_SSH_ARGS[@]+"${AGP_SSH_ARGS[@]}"} "$(agp_tunnel_target)" \
-      || die "[$AGP_T_ID] 隧道建立失败：确认已配置 SSH 密钥（ssh-copy-id）、主机与端口可达"
-   local i=0
-   while [ "$i" -lt 12 ]; do
-      agp_tunnel_is_up && break
-      sleep 0.3
-      i=$((i + 1))
-   done
-   agp_tunnel_is_up || die "[$AGP_T_ID] 控制通道不可用（$(agp_tunnel_cm_path)）"
+   local label; label="$(agp_tunnel_launchd_label "$AGP_T_ID")"
+   launchctl remove "$label" 2>/dev/null || true
+   if launchctl submit -l "$label" -- /usr/bin/ssh -N ${AGP_SSH_ARGS[@]+"${AGP_SSH_ARGS[@]}"} "$(agp_tunnel_target)" >/dev/null 2>&1; then
+      local i=0
+      while [ "$i" -lt 30 ]; do
+         agp_tunnel_is_up && break
+         sleep 0.3
+         i=$((i + 1))
+      done
+      if ! agp_tunnel_is_up; then
+         launchctl remove "$label" 2>/dev/null || true
+         die "[$AGP_T_ID] 隧道建立失败：确认已配置 SSH 密钥（ssh-copy-id）、主机与端口可达"
+      fi
+   else
+      ssh -f -N ${AGP_SSH_ARGS[@]+"${AGP_SSH_ARGS[@]}"} "$(agp_tunnel_target)" \
+         || die "[$AGP_T_ID] 隧道建立失败：确认已配置 SSH 密钥（ssh-copy-id）、主机与端口可达"
+      local i=0
+      while [ "$i" -lt 12 ]; do
+         agp_tunnel_is_up && break
+         sleep 0.3
+         i=$((i + 1))
+      done
+      agp_tunnel_is_up || die "[$AGP_T_ID] 控制通道不可用（$(agp_tunnel_cm_path)）"
+   fi
    ok "[$AGP_T_ID] 已建立：$(agp_tunnel_target) 远端 127.0.0.1:${AGP_T_REMOTE_FORWARD_PORT} → 本机代理 127.0.0.1:${AGP_T_LOCAL_PROXY_PORT}"
 }
 
@@ -245,6 +264,7 @@ agp_tunnel_one_stop() {
       local p
       for p in $(pgrep -f "$cm" 2>/dev/null); do kill "$p" 2>/dev/null || true; done
    fi
+   launchctl remove "$(agp_tunnel_launchd_label "$id")" 2>/dev/null || true
    agp_tunnel_set_paused "$id" 1
    ok "[$id] 隧道已停止（已挂起：自动重连不会再拉起它，点启动恢复）"
 }
