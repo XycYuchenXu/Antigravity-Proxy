@@ -33,7 +33,7 @@ agp_disclaimer_text() {
   cat <<'TXT'
 ------------------------------------------------------------------
 使用前须知与免责声明
-1) 本工具只在你的设备上为 Antigravity / Gemini 配置本地代理与远端 SSH 隧道，
+1) 本工具只在你的设备上为 Gemini 桌面版配置本地代理、443 通道与远端 SSH 隧道，
    不提供任何代理线路，也不修改应用本体。
 2) 443 端口（Gemini OAuth 透传）启用时需要：写入 /etc/hosts 回环映射、
    在 /usr/local/lib/agp 安装助手、写入 /etc/sudoers.d 白名单，系统会要求你
@@ -55,8 +55,6 @@ if [ "$CONSENT" != "1" ]; then
     die "非交互安装需显式加 --yes（表示已阅读并同意免责声明）"
   fi
 fi
-
-mkdir -p "$BUILD_DIR"
 
 # ---------- 0. 构建引擎产物（若缺失或源码更新） ----------
 BUILD_DIR="$(agp_build_dir)"
@@ -127,7 +125,7 @@ PYEOF
     info "proxy.port=$PORT 与本机探测一致"
   fi
 else
-  warn "未探测到本机开放代理端口，保持默认 7890 （可用 config edit 修改）"
+  warn "未探测到本机开放代理端口，保持默认 7897 （可用 config edit 修改）"
 fi
 
 # ---------- 2. 清单（GUI 单应用；不再生成单目标启动器） ----------
@@ -217,6 +215,6 @@ else
   ok "隔离安装完成（仅项目目录内）。"
   info "安装到本机: ./scripts/install.sh --system   （/Applications，推荐）"
   info "             ./scripts/install.sh --user     （~/Applications）"
-  info "启动方式: 双击 \"$APP_SRC\"（GUI），或命令行 bin/antigravity-proxy launch [desktop|gemini]"
+  info "启动方式: 双击 \"$APP_SRC\"（GUI），或命令行 bin/antigravity-proxy launch gemini"
   info "体检: bin/antigravity-proxy doctor"
 fi

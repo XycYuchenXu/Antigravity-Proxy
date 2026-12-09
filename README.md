@@ -1,8 +1,8 @@
 # Antigravity Proxy for macOS
 
-> 让 **Antigravity 桌面版** 与 **Gemini 桌面版** 在 macOS 上稳定走本地代理：只代理这两个应用，不接管系统流量，不修改应用包，不需要常驻 VPN/TUN。
+> 让 **Gemini 桌面版** 在 macOS 上稳定走本地代理，并提供 **Gemini OAuth 443 通道** 与 **Remote-SSH 远端反向代理隧道**；不接管系统流量，不修改应用包，不需要常驻 VPN/TUN。（新版 Antigravity 桌面版已原生支持免 TUN 代理，v2.0.0 起不再接管其桌面端启动。）
 
-![platform](https://img.shields.io/badge/platform-macOS%20arm64-black) ![lang](https://img.shields.io/badge/Swift%20%2B%20Shell-no%20deps-blue) ![license](https://img.shields.io/badge/license-BSD--2--Clause-green) ![version](https://img.shields.io/badge/version-1.6.15-blue) ![release](https://img.shields.io/github/v/release/XycYuchenXu/Antigravity-Proxy?label=release)
+![platform](https://img.shields.io/badge/platform-macOS%20arm64-black) ![lang](https://img.shields.io/badge/Swift%20%2B%20Shell-no%20deps-blue) ![license](https://img.shields.io/badge/license-BSD--2--Clause-green) ![version](https://img.shields.io/badge/version-2.0.0-blue) ![release](https://img.shields.io/github/v/release/XycYuchenXu/Antigravity-Proxy?label=release)
 
 ---
 
@@ -36,22 +36,19 @@
 
 ```mermaid
 flowchart LR
-  A[Antigravity / Gemini] -->|--proxy-server 或环境变量| P[本机代理 127.0.0.1:7897]
+  A[Gemini 桌面版] -->|环境变量 + 443 通道| P[本机代理 127.0.0.1:7897]
   P --> I[Internet / Google]
   R[远端服务器 language_server] -->|HTTPS_PROXY| T[SSH 反向隧道]
   T --> P
   G[GUI / CLI] -->|agp 子命令| C[(配置 / 日志 / 状态<br/>~/Library/Application Support/AntigravityProxy)]
 ```
 
-| 应用 | 代理通道 | 覆盖范围 |
+| 组件 | 代理通道 | 覆盖范围 |
 |---|---|---|
-| Antigravity（Electron） | `--proxy-server` + 环境变量 | Chromium 网络栈、Node、`language_server`（Go） |
 | Gemini（原生 Swift） | 环境变量（绝不复制/重签名应用包） | `GRPC2` 走系统规则代理；可选 443 OAuth 透传通道 |
+| Remote-SSH 远端隧道 | SSH `-R` 反向转发 + `~/.profile` 注入 | 远端 `language_server`（Go）经本机代理出网 |
 
-此外：`--disable-quic` 防 UDP 绕过；`--use-mock-keychain --password-store=basic` 避免钥匙串弹窗；更新重启看护器在应用内更新重启后自动恢复代理。
-
-> [!NOTE]
-> **关于 Antigravity 后端插件与 MCP 流量**：本工具通过 `--proxy-server` 与环境变量覆盖主程序及遵循环境变量的子进程（如 `language_server`），但 Antigravity 的托管鉴权插件隧道（如 `gdrive` / `gdocs` / `gslides`）及部分 MCP 运行时会绕过环境变量与系统代理直接发起底层 TCP 连接。详见下方 [已知边界](#已知边界)。
+此外：Gemini 更新重启看护器在应用内更新重启后自动恢复代理；休眠唤醒后自动刷新状态并按需重连已启动的 SSH 隧道。
 
 ## 快速开始
 
@@ -65,11 +62,11 @@ flowchart LR
     ./scripts/release.sh --pkg
     ./scripts/release.sh --publish
 
-GUI 里点 **Antigravity / Gemini** 卡片的「启动」即可；「体检」运行 doctor，「代理设置」改端口与开关。
+GUI 里点 **Gemini** 卡片的「代理启动」即可；「体检」运行 doctor，「代理设置」改端口与开关。
 
 要点：
 
-1. **必须从本工具启动**：直接双击应用图标打开的实例不带代理，且两个应用都是单实例——已有无代理实例时先「停止」再「启动」。
+1. **必须从本工具启动 Gemini**：直接双击 Gemini 图标打开的实例不带代理，且 Gemini 为单实例——已有无代理实例时先「退出」再「代理启动」。
 2. **需要一个已在运行的本地代理**（Clash / sing-box 等）；首次运行自动生成配置并探测 7897 → 7890 → 1080 → 8888。
 3. 首次打开会弹出**免责声明**，需明确同意；菜单栏可随时回看。
 
@@ -114,8 +111,8 @@ GUI 里点 **Antigravity / Gemini** 卡片的「启动」即可；「体检」�
 
 | 命令 | 说明 |
 |---|---|
-| `launch [desktop\|gemini] [-- 透传参数]` | 代理模式启动；先探测代理端口与协议，不可达则拒绝启动 |
-| `stop [desktop\|gemini\|auto] [--force]` | 优雅退出；`--force` 结束当前用户残留进程 |
+| `launch [gemini] [-- 透传参数]` | 代理模式启动 Gemini；先探测代理端口与协议，不可达则拒绝启动 |
+| `stop [gemini] [--force]` | 优雅退出 Gemini；`--force` 结束当前用户残留进程 |
 | `doctor` | 六步只读体检：端口 / 协议 / 会话 / 出口 IP / 应用状态 / 443 通道 |
 | `status` | 单行状态：代理可达性、协议、出口 IP、进程与隧道 |
 | `ip` / `port` | 出口 IP 与区域限制识别 / 端口协议探测 |
@@ -134,8 +131,8 @@ GUI 里点 **Antigravity / Gemini** 卡片的「启动」即可；「体检」�
 ```json
 {
   "proxy": { "host": "127.0.0.1", "port": 7897, "type": "auto" },
-  "targets": { "desktop": true, "gemini": true },
-  "routing": { "disable_quic": true, "bypass_hosts": ["localhost", "127.0.0.1", "*.local"] },
+  "targets": { "gemini": true },
+  "routing": { "bypass_hosts": ["localhost", "127.0.0.1", "*.local"] },
   "tunnels": [
     { "id": "default", "name": "Lab VM", "host": "remote.example.com", "port": 22,
       "user": "you", "remote_forward_port": 7897, "local_proxy_port": 7897, "auto_reconnect": true }

@@ -21,12 +21,20 @@ def load_tunnels():
         cfg = json.load(open(cfg_file, encoding="utf-8"))
     except Exception:
         cfg = {}
+    proxy_port = cfg.get("proxy", {}).get("port", 7897)
+    try:
+        proxy_port = int(proxy_port)
+    except Exception:
+        proxy_port = 7897
+    default_local_port = proxy_port if 1 <= proxy_port <= 65535 else 7897
+    row_defaults = dict(defaults, local_proxy_port=default_local_port)
+
     tunnels = cfg.get("tunnels")
     if not isinstance(tunnels, list) or not tunnels:
         legacy = cfg.get("remote_ssh")
         if isinstance(legacy, dict) and legacy.get("host"):
-            t = dict(defaults)
-            t.update({k: v for k, v in legacy.items() if k in defaults})
+            t = dict(row_defaults)
+            t.update({k: v for k, v in legacy.items() if k in row_defaults})
             t["id"] = "default"
             t["name"] = t.get("name") or "默认"
             tunnels = [t]
@@ -36,8 +44,10 @@ def load_tunnels():
     for i, t in enumerate(tunnels):
         if not isinstance(t, dict):
             continue
-        item = dict(defaults)
-        item.update({k: v for k, v in t.items() if k in defaults})
+        item = dict(row_defaults)
+        item.update({k: v for k, v in t.items() if k in row_defaults})
+        if item.get("local_proxy_port") in (None, "", 0, "0"):
+            item["local_proxy_port"] = default_local_port
         item["id"] = str(t.get("id") or ("t%d" % (i + 1)))
         out.append(item)
     return out

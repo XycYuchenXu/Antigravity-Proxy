@@ -13,7 +13,7 @@
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `host` | `127.0.0.1` | 本地代理地址 |
-| `port` | `7890` | 本地代理端口；**`0` 表示全部直连**（对应原版语义） |
+| `port` | `7897` | 本地代理端口；**`0` 表示全部直连**（同时作为 443 通道与未自定义隧道的默认本地代理端口） |
 | `type` | `auto` | `auto\|socks5\|http\|mixed`；`auto` 会自动探测端口实际协议并提示不一致 |
 | `username` / `password` | 空 | 代理认证；仅对环境变量链路（Node/gRPC/Gemini 原生栈）生效，Chromium 的 `--proxy-server` 不支持 SOCKS5 认证（见 README 已知限制） |
 
@@ -21,27 +21,21 @@
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `bypass_hosts` | 常见本机/内网段 | 同时用于 Chromium `--proxy-bypass-list` 与 `NO_PROXY`；支持通配（`*.local`）与 CIDR（`10.0.0.0/8`） |
-| `disable_quic` | `true` | 注入 `--disable-quic`，让 HTTP3/QUIC 回落 TCP 以免绕过代理（对应原版 udp 策略） |
+| `bypass_hosts` | 常见本机/内网段 | 用于环境变量 `NO_PROXY`；支持通配（`*.local`）与 CIDR（`10.0.0.0/8`） |
 
 ### targets
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `desktop` | `true` | 允许代理启动 Antigravity 桌面版 |
 | `gemini` | `true` | 允许代理启动 Gemini 桌面版 |
 
 ### launch
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `prefer` | `auto` | `launch` 不带参数时的选择：`auto\|desktop\|gemini` |
-| `extra_flags` | `[]` | 附加 Chromium 启动参数（字符串数组） |
 | `extra_env` | `{}` | 附加环境变量（键值对象） |
 | `direct_fallback` | `false` | 代理不可达时是否降级为直连启动（默认报错退出） |
-| `keychain_flags` | `true` | 为 Antigravity 注入 `--use-mock-keychain --password-store=basic` 避免钥匙串弹窗 |
-| `disable_updater` | `false` | 是否禁用 Antigravity 内置更新器（默认关闭，配合看护器实现更新后自动保持代理） |
-| `update_watchdog` | `true` | 是否在 `launch` 后派生更新重启看护器，避免应用自重启后丢失代理 |
+| `update_watchdog` | `true` | 是否在 `launch` 后派生 Gemini 更新重启看护器，避免应用自重启后丢失代理 |
 | `update_watchdog_grace` | `120` | 原进程退出后观察继承者重启的窗口秒数 |
 
 ### logging / ui

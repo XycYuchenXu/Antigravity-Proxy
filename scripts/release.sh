@@ -84,7 +84,8 @@ Antigravity Proxy（macOS，arm64）
        xattr -dr com.apple.quarantine "/Applications/Antigravity Proxy.app"
 
 使用
-  - 打开 App，点「启动」即用代理模式启动 Antigravity / Gemini
+  - 打开 App，点「代理启动」即用代理模式启动 Gemini 桌面版
+  - 如需登录/刷新，可按需开启「Gemini OAuth 443 通道」
   - 远端 SSH 隧道：在「远端 SSH 隧道」卡片里填服务器、添加行、点启动
 
 数据位置（卸载时一并删除即可）

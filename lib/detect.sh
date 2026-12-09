@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# lib/detect.sh — 安装探测：本机构建版，仅覆盖两个已安装应用
-#   Antigravity 桌面版 (/Applications/Antigravity.app) 与 Gemini 桌面版 (/Applications/Gemini.app)
+# lib/detect.sh — 安装探测：本机构建版，仅覆盖 Gemini 桌面版 (/Applications/Gemini.app)
 # 仅做只读探测，不修改任何文件。兼容 macOS 自带 bash 3.2。
 
 # agp_plist_value <plist> <key> — 读取 Info.plist 值
@@ -11,16 +10,14 @@ agp_plist_value() {
 }
 
 # agp_app_kind <app路径> — 按 Bundle ID 判定应用类型（比目录名可靠）
-# 输出: desktop | gemini
+# 输出: gemini | unknown
 agp_app_kind() {
   local bid
   bid="$(agp_plist_value "$1/Contents/Info.plist" CFBundleIdentifier)" || bid=""
   case "$bid" in
-    com.google.antigravity)  printf 'desktop\n' ;;
     com.google.GeminiMacOS)  printf 'gemini\n' ;;
     *)
       case "$(basename "$1")" in
-        "Antigravity.app") printf 'desktop\n' ;;
         "Gemini.app")      printf 'gemini\n' ;;
         *)                 printf 'unknown\n' ;;
       esac ;;
@@ -30,8 +27,7 @@ agp_app_kind() {
 # agp_detect_apps — 输出候选应用，每行: <类型>\t<路径>
 agp_detect_apps() {
   local seen="" app type key
-  for app in "/Applications/Antigravity.app" "/Applications/Gemini.app" \
-             "$HOME/Applications/Antigravity.app" "$HOME/Applications/Gemini.app"; do
+  for app in "/Applications/Gemini.app" "$HOME/Applications/Gemini.app"; do
     [ -d "$app" ] || continue
     [ -f "$app/Contents/Info.plist" ] || continue
     type="$(agp_app_kind "$app")"
@@ -80,10 +76,10 @@ agp_count_running() {
   printf '%s\n' "$pids" | wc -l | tr -d ' '
 }
 
-# agp_pid_has_proxy <pid> — 检查指定进程是否携带代理环境或启动参数
+# agp_pid_has_proxy <pid> — 检查指定进程是否携带代理环境
 agp_pid_has_proxy() {
   local pid="$1"
-  ps -E -p "$pid" 2>/dev/null | grep -qE 'HTTPS_PROXY=|--proxy-server='
+  ps -E -p "$pid" 2>/dev/null | grep -qE 'HTTPS_PROXY='
 }
 
 # agp_target_proxy_state <target> — 输出 stopped | proxied | direct
@@ -111,7 +107,6 @@ agp_target_proxy_state() {
 # agp_app_display_name <target> — 显示名与 quit 名称（Tab 分隔）
 agp_app_display_name() {
   case "$1" in
-    desktop) printf 'Antigravity\tAntigravity\n' ;;
     gemini)  printf 'Gemini\tGemini\n' ;;
   esac
 }
@@ -119,7 +114,6 @@ agp_app_display_name() {
 # agp_running_pattern <target> — 该目标的进程匹配串
 agp_running_pattern() {
   case "$1" in
-    desktop) printf 'Antigravity' ;;
     gemini)  printf 'Gemini' ;;
   esac
 }

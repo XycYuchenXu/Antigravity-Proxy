@@ -1,26 +1,11 @@
 #!/usr/bin/env bash
-# lib/launch.sh — 启动器：两个已安装目标的代理启动（本机构建版）
-# 机制（为何是两套而非一套，见 docs/how-it-works.md）：
-#  - Antigravity 桌面版是 Electron 应用：Chromium 网络栈用 --proxy-server 启动参数；
+# lib/launch.sh — 启动器：Gemini 桌面版代理启动（本机构建版）
+# 机制（见 docs/how-it-works.md）：
+#  - 新版 Antigravity 已原生支持免 TUN 代理，本工具不再接管 Antigravity 桌面端；
 #  - Gemini 桌面版是原生应用：其二进制读取 HTTPS_PROXY/https_proxy/ALL_PROXY/NO_PROXY/grpc_proxy
 #    （已对其二进制 strings 验证），环境变量即可覆盖，无需 DYLD 注入；
-#  - 两个应用的子进程（Antigravity 的 language_server 为 Go，读 HTTPS_PROXY；Gemini 内嵌组件）
-#    统一由环境变量继承覆盖 —— 等效原版 CreateProcess 钩子的子进程注入。
+#  - 子进程统一由环境变量继承覆盖。
 # 兼容 macOS 自带 bash 3.2。
-
-# agp_scheme_for_type <type> <探测结果> — Chromium flag 使用的协议 scheme
-agp_scheme_for_type() {
-  local type="$1" detected="$2"
-  case "$type" in
-    socks5) printf 'socks5' ;;
-    http)   printf 'http' ;;
-    *)
-      case "$detected" in
-        http) printf 'http' ;;
-        *)    printf 'socks5' ;;
-      esac ;;
-  esac
-}
 
 # agp_env_scheme <type> <探测结果> — 环境变量使用的 scheme
 # 显式指定 socks5/http 时严格尊重配置；auto/mixed 混合端口下用 http://（Go/gRPC 生态兼容性最好）
@@ -54,51 +39,20 @@ EOF
   printf '%s\n' "$out"
 }
 
-# agp_app_launch_flags <target> — Electron 目标的默认启动参数（每行一个参数）
-# 参考项目实践：--use-mock-keychain --password-store=basic 避免重复钥匙串授权弹窗
-agp_app_launch_flags() {
-  local target="$1"
-  case "$target" in
-    desktop)
-      if [ "$(agp_cfg_get launch.keychain_flags true)" = "true" ]; then
-        printf '%s\n' "--use-mock-keychain" "--password-store=basic"
-      fi
-      ;;
-  esac
-}
-
-# agp_app_launch_env <target> — 目标的默认附加环境变量（VAR=value 每行一项）
-# 默认关闭 disable_updater，避免干扰应用内检查更新（由看护器保证重启后仍走代理）
-agp_app_launch_env() {
-  local target="$1"
-  case "$target" in
-    desktop)
-      if [ "$(agp_cfg_get launch.disable_updater false)" = "true" ]; then
-        printf 'ELECTRON_NO_UPDATER=1\nSUDisableAutomaticChecks=YES\n'
-      fi
-      ;;
-    gemini) ;;  # Gemini 原生版无此需求
-  esac
-}
-
 # agp_collect_launch <target> — 计算启动要素
-# 设置全局: AGP_EXE、AGP_FLAG_ARR、AGP_ENV_ARR、AGP_PROXY_DESC、AGP_IS_CHROMIUM、AGP_APP_PATH
+# 设置全局: AGP_EXE、AGP_ENV_ARR、AGP_PROXY_DESC、AGP_APP_PATH、AGP_EFFECTIVE_PORT
 agp_collect_launch() {
   local target="$1"
-  local host port ptype user pass detected scheme env_scheme
+  local host port ptype user pass detected env_scheme
   host="$(agp_cfg_get proxy.host 127.0.0.1)"
   port="$(agp_cfg_get proxy.port 0)"
   ptype="$(agp_cfg_get proxy.type auto)"
   user="$(agp_cfg_get proxy.username '')"
   pass="$(agp_cfg_get proxy.password '')"
-  AGP_FLAG_ARR=()
   AGP_ENV_ARR=()
   AGP_PROXY_DESC="直连"
   AGP_APP_PATH=""
-  AGP_IS_CHROMIUM="0"
-  case "$target" in
-    desktop) AGP_IS_CHROMIUM="1" ;;
-  esac
+  AGP_EFFECTIVE_PORT="0"
 
   if [ "$port" != "0" ]; then
     detected="$(agp_detect_protocol)"
@@ -114,11 +68,11 @@ agp_collect_launch() {
     fi
   fi
 
+  AGP_EFFECTIVE_PORT="$port"
+
   if [ "$port" != "0" ]; then
     [ "$detected" = "unknown" ] && detected="socks5"
-    scheme="$(agp_scheme_for_type "$ptype" "$detected")"
     env_scheme="$(agp_env_scheme "$ptype" "$detected")"
-    local proxy_flag="$scheme://$host:$port"
     local proxy_env="$env_scheme://$host:$port"
     if [ -n "$user" ]; then
       local enc_u enc_p
@@ -127,28 +81,8 @@ agp_collect_launch() {
       proxy_env="$env_scheme://$enc_u:$enc_p@$host:$port"
     fi
     local bypass; bypass="$(agp_join_bypass ',')"
-    local flag kv
-    # Chromium 侧参数（仅 Electron 应用需要；Gemini 原生版靠环境变量）
-    if [ "$AGP_IS_CHROMIUM" = "1" ]; then
-      AGP_FLAG_ARR+=("--proxy-server=$proxy_flag" "--proxy-bypass-list=$bypass")
-      if [ "$(agp_cfg_get routing.disable_quic true)" = "true" ]; then
-        # 禁用 QUIC/HTTP3，防止 UDP 流量绕过代理（对应原版 udp 策略）
-        AGP_FLAG_ARR+=("--disable-quic")
-      fi
-      while IFS= read -r flag; do
-        [ -z "$flag" ] && continue
-        AGP_FLAG_ARR+=("$flag")
-      done <<EOF
-$(agp_app_launch_flags "$target")
-EOF
-      while IFS= read -r flag; do
-        [ -z "$flag" ] && continue
-        AGP_FLAG_ARR+=("$flag")
-      done <<EOF
-$(agp_cfg_list launch.extra_flags)
-EOF
-    fi
-    # 环境变量侧：覆盖 Node 主进程 / 扩展宿主 / language_server(Go) / gRPC / Gemini 原生网络栈
+    local kv
+    # 环境变量侧：覆盖 Gemini 原生网络栈及子进程
     AGP_ENV_ARR=(
       "HTTP_PROXY=$proxy_env"
       "HTTPS_PROXY=$proxy_env"
@@ -164,38 +98,12 @@ EOF
       [ -z "$kv" ] && continue
       AGP_ENV_ARR+=("$kv")
     done <<EOF
-$(agp_app_launch_env "$target")
-EOF
-    while IFS= read -r kv; do
-      [ -z "$kv" ] && continue
-      AGP_ENV_ARR+=("$kv")
-    done <<EOF
 $(agp_cfg_list launch.extra_env)
 EOF
-    AGP_PROXY_DESC="$scheme://$host:$port [检测: $detected]"
+    AGP_PROXY_DESC="$env_scheme://$host:$port [检测: $detected]"
   else
-    # 直连模式仍支持 launch.extra_flags 与 launch.extra_env
-    local flag kv
-    if [ "$AGP_IS_CHROMIUM" = "1" ]; then
-      while IFS= read -r flag; do
-        [ -z "$flag" ] && continue
-        AGP_FLAG_ARR+=("$flag")
-      done <<EOF
-$(agp_app_launch_flags "$target")
-EOF
-      while IFS= read -r flag; do
-        [ -z "$flag" ] && continue
-        AGP_FLAG_ARR+=("$flag")
-      done <<EOF
-$(agp_cfg_list launch.extra_flags)
-EOF
-    fi
-    while IFS= read -r kv; do
-      [ -z "$kv" ] && continue
-      AGP_ENV_ARR+=("$kv")
-    done <<EOF
-$(agp_app_launch_env "$target")
-EOF
+    # 直连模式仍支持 launch.extra_env
+    local kv
     while IFS= read -r kv; do
       [ -z "$kv" ] && continue
       AGP_ENV_ARR+=("$kv")
@@ -212,16 +120,13 @@ EOF
 $(agp_detect_apps)
 EOF
   if [ -z "$app" ]; then
-    case "$target" in
-      desktop) die "未找到 Antigravity.app（请安装到 /Applications）" ;;
-      gemini)  die "未找到 Gemini.app（请安装到 /Applications）" ;;
-    esac
+    die "未找到 Gemini.app（请安装到 /Applications）"
   fi
   AGP_EXE="$(agp_app_executable "$app")" || die "无法定位 $app 的可执行文件"
   AGP_APP_PATH="$app"
 }
 
-# agp_warn_if_running <target> — Electron 单实例提醒（对应原版"待重启"状态）
+# agp_warn_if_running <target> — 单实例提醒（对应"待重启"状态）
 # 结果写入全局 AGP_INSTANCE_RUNNING（1/0），不依赖返回值以兼容 set -e
 agp_warn_if_running() {
   local target="$1" count
@@ -229,20 +134,47 @@ agp_warn_if_running() {
   AGP_INSTANCE_RUNNING=0
   if [ "$count" -gt 0 ]; then
     AGP_INSTANCE_RUNNING=1
-    warn "检测到 $count 个相关进程正在运行。"
-    warn "Electron 为单实例：新启动只会唤起旧的无代理实例。请先完全退出应用（Cmd+Q 或 run stop），再启动。"
+    warn "检测到 $count 个 Gemini 进程正在运行。"
+    warn "Gemini 为单实例：新启动只会唤起旧的无代理实例。请先完全退出应用（Cmd+Q 或 stop），再启动。"
   fi
 }
 
-# cmd_launch [target] [--] [透传参数...]
+# agp_cleanup_watchdogs <mode> — 清理遗留或已退出的看护器 launchd 任务
+# mode: "stale"（清理全部 desktop 遗留 + 已退出的 gemini）| "all"（清理全部 desktop 遗留 + 全部 gemini）
+agp_cleanup_watchdogs() {
+  local mode="${1:-stale}" label
+  for label in $(launchctl list 2>/dev/null | awk '
+    index($3, "io.github.antigravity-proxy.watchdog.desktop.") == 1 { print $3 }
+  '); do
+    launchctl remove "$label" 2>/dev/null || true
+  done
+  if [ "$mode" = "all" ]; then
+    for label in $(launchctl list 2>/dev/null | awk '
+      index($3, "io.github.antigravity-proxy.watchdog.gemini.") == 1 { print $3 }
+    '); do
+      launchctl remove "$label" 2>/dev/null || true
+    done
+  else
+    for label in $(launchctl list 2>/dev/null | awk '
+      $1 == "-" && index($3, "io.github.antigravity-proxy.watchdog.gemini.") == 1 { print $3 }
+    '); do
+      launchctl remove "$label" 2>/dev/null || true
+    done
+  fi
+}
+
+# cmd_launch [gemini] [--] [透传参数...]
 cmd_launch() {
-  local target="auto"
+  local target="gemini"
   if [ $# -gt 0 ]; then
     case "$1" in
-      desktop|gemini|auto) target="$1"; shift ;;
+      desktop)
+        die "新版 Antigravity 已原生支持免 TUN 代理，本工具已移除 Antigravity 桌面端代理启动；请直接打开 Antigravity。当前仅支持 gemini（例如: antigravity-proxy launch gemini）。" ;;
+      gemini|auto)
+        target="gemini"; shift ;;
       --) ;;
       -*) die "未知参数: $1 （透传参数请放在 -- 之后）" ;;
-      *)  target="$1"; shift ;;
+      *)  die "未知启动目标: $1 （当前仅支持 gemini）" ;;
     esac
   fi
   if [ "${1:-}" = "--" ]; then shift; fi
@@ -251,32 +183,7 @@ cmd_launch() {
   agp_load_config
   agp_require_python3
 
-  if [ "$target" = "auto" ]; then
-    local prefer; prefer="$(agp_cfg_get launch.prefer auto)"
-    case "$prefer" in
-      desktop|gemini) target="$prefer" ;;
-      *)
-        # 自动：优先桌面版（Antigravity），其次 Gemini
-        local found="" t p
-        while IFS="$(printf '\t')" read -r t p; do
-          case "$t" in
-            desktop) [ "$(agp_cfg_get targets.desktop true)" = "true" ] && { found="desktop"; break; } ;;
-            gemini)  [ -z "$found" ] && [ "$(agp_cfg_get targets.gemini true)" = "true" ] && { found="gemini"; break; } ;;
-          esac
-        done <<EOF
-$(agp_detect_apps)
-EOF
-        [ -n "$found" ] || die "未检测到 Antigravity / Gemini，无法启动"
-        target="$found"
-        ;;
-    esac
-  fi
-
-  case "$target" in
-    desktop) [ "$(agp_cfg_get targets.desktop true)" = "true" ] || die "配置中 targets.desktop 已禁用" ;;
-    gemini)  [ "$(agp_cfg_get targets.gemini true)" = "true" ] || die "配置中 targets.gemini 已禁用" ;;
-    *) die "未知启动目标: $target （可用 desktop|gemini）" ;;
-  esac
+  [ "$(agp_cfg_get targets.gemini true)" = "true" ] || die "配置中 targets.gemini 已禁用"
 
   agp_collect_launch "$target"
 
@@ -285,7 +192,7 @@ EOF
     echo "# 代理:   $AGP_PROXY_DESC"
     echo "# 可执行: $AGP_EXE"
     local p_str="" f
-    for f in ${AGP_FLAG_ARR[@]+"${AGP_FLAG_ARR[@]}"} "$@"; do
+    for f in "$@"; do
       p_str="${p_str:+$p_str }$f"
     done
     echo "# 参数:   $p_str"
@@ -312,7 +219,7 @@ EOF
   if [ "${AGP_FOREGROUND:-}" = "1" ]; then
     # 调试模式：前台运行，应用输出直接到终端，Ctrl-C 会同时结束应用
     exec env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS ${AGP_ENV_ARR[@]+"${AGP_ENV_ARR[@]}"} \
-      "$AGP_EXE" ${AGP_FLAG_ARR[@]+"${AGP_FLAG_ARR[@]}"} "$@"
+      "$AGP_EXE" "$@"
   fi
 
   # 默认通过 LaunchServices (/usr/bin/open) 拉起，分配独立 macOS Process Coalition，
@@ -327,8 +234,8 @@ EOF
   for kv in ${AGP_ENV_ARR[@]+"${AGP_ENV_ARR[@]}"}; do
     open_args+=("--env" "$kv")
   done
-  if [ "${#AGP_FLAG_ARR[@]}" -gt 0 ] || [ "$#" -gt 0 ]; then
-    open_args+=("--args" ${AGP_FLAG_ARR[@]+"${AGP_FLAG_ARR[@]}"} "$@")
+  if [ "$#" -gt 0 ]; then
+    open_args+=("--args" "$@")
   fi
   env -u ELECTRON_RUN_AS_NODE -u NODE_OPTIONS /usr/bin/open "${open_args[@]}" \
     || die "启动 $target 失败（open 返回非零）"
@@ -348,13 +255,14 @@ EOF
   # 清除旧 stop 标记：本会话的退出不再被上一会话的 stop 视为用户主动退出
   local agp_state; agp_state="$(agp_state_dir)"
   rm -f "$agp_state/stop-$target.stamp"
-  # 更新重启看护：交由 launchd 独立托管（脱离 GUI coalition），应用内置更新器重启后若丢失代理环境，自动纠正回代理模式
-  if [ -n "$app_pid" ] && [ "${AGP_UPDATE_WATCHDOG:-}" != "0" ] && [ "$(agp_cfg_get launch.update_watchdog true)" = "true" ]; then
+
+  # 清理历史 desktop 看护器与已退出的 gemini 看护器
+  agp_cleanup_watchdogs stale
+
+  # 更新重启看护：仅在非直连模式下派生，交由 launchd 独立托管（脱离 GUI coalition）
+  if [ -n "$app_pid" ] && [ "$AGP_EFFECTIVE_PORT" != "0" ] && [ "${AGP_UPDATE_WATCHDOG:-}" != "0" ] && [ "$(agp_cfg_get launch.update_watchdog true)" = "true" ]; then
     local grace; grace="$(agp_cfg_get launch.update_watchdog_grace 120)"
-    local old_label wd_label="io.github.antigravity-proxy.watchdog.${target}.${app_pid}"
-    for old_label in $(launchctl list 2>/dev/null | awk -v p="io.github.antigravity-proxy.watchdog.${target}." '$1 == "-" && index($3, p) == 1 { print $3 }'); do
-      launchctl remove "$old_label" 2>/dev/null || true
-    done
+    local wd_label="io.github.antigravity-proxy.watchdog.${target}.${app_pid}"
     launchctl remove "$wd_label" 2>/dev/null || true
     if ! launchctl submit -l "$wd_label" -- /bin/bash "$AGP_ROOT/lib/update-watchdog.sh" "$AGP_ROOT" "$target" "$app_pid" "$grace" >/dev/null 2>&1; then
       nohup bash "$AGP_ROOT/lib/update-watchdog.sh" "$AGP_ROOT" "$target" "$app_pid" "$grace" >/dev/null 2>&1 </dev/null &
@@ -364,44 +272,31 @@ EOF
   info "应用日志: $app_log （已脱离终端，可直接关闭终端窗口）"
 }
 
-# cmd_stop [target] [--force] — 优雅退出目标应用
+# cmd_stop [gemini] [--force] — 优雅退出 Gemini 桌面版
 cmd_stop() {
-  local target="auto" force="0" arg
+  local target="gemini" force="0" arg
   for arg in "$@"; do
     case "$arg" in
       --force) force="1" ;;
-      desktop|gemini|auto) target="$arg" ;;
-      *) die "用法: stop [desktop|gemini|auto] [--force]" ;;
+      desktop)
+        die "新版 Antigravity 已原生支持免 TUN 代理，本工具不再接管 Antigravity 桌面端退出；请直接退出 Antigravity。当前仅支持 gemini。" ;;
+      gemini|auto) target="gemini" ;;
+      *) die "用法: stop [gemini|auto] [--force]" ;;
     esac
   done
   agp_load_config
   local quit_name pattern
-  if [ "$target" = "auto" ]; then
-    local t found=0 rc=0
-    for t in desktop gemini; do
-      pattern="$(agp_running_pattern "$t")"
-      if [ "$(agp_count_running "$pattern")" -gt 0 ]; then
-        found=1
-        if [ "$force" = "1" ]; then
-          cmd_stop "$t" --force || rc=1
-        else
-          cmd_stop "$t" || rc=1
-        fi
-      fi
-    done
-    [ "$found" = "1" ] || info "没有正在运行的目标应用"
-    return "$rc"
-  fi
   quit_name="$(agp_app_display_name "$target" | cut -f2)"
   pattern="$(agp_running_pattern "$target")"
   if [ "$(agp_count_running "$pattern")" = "0" ]; then
+    agp_cleanup_watchdogs all
     info "$quit_name 未在运行"; return 0
   fi
   local agp_state; agp_state="$(agp_state_dir)"
   date +%s > "$agp_state/stop-$target.stamp"
+  agp_cleanup_watchdogs all
   info "正在退出 $quit_name ..."
   osascript -e "tell application \"$quit_name\" to quit" >/dev/null 2>&1 || true
-  # Electron 退出可能慢于固定等待：轮询最多 8 秒
   local left waited=0
   left="$(agp_count_running "$pattern")" || left=0
   while [ "$waited" -lt 8 ]; do

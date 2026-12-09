@@ -138,11 +138,8 @@ enum AppIconLoader {
 // ---------- 配置读写 ----------
 struct ProxySettingsSnapshot: Equatable {
     var host: String = "127.0.0.1"
-    var port: String = "7890"
+    var port: String = "7897"
     var proxyType: String = "auto"
-    var disableQuic: Bool = true
-    var keychainFlags: Bool = true
-    var disableUpdater: Bool = false
     var directFallback: Bool = false
     var updateWatchdog: Bool = true
     var autoDisableSniOnQuit: Bool = true
@@ -367,9 +364,9 @@ enum ProxyHealthKind: Equatable {
 }
 
 struct AppTargetInfo {
-    let target: String          // "desktop" | "gemini"
-    let title: String           // "Antigravity" | "Gemini"
-    let archLabel: String       // "Electron" | "原生应用"
+    let target: String          // "gemini"
+    let title: String           // "Gemini"
+    let archLabel: String       // "原生应用"
     let bundleId: String
     let appFileName: String
     var bundlePath: String?
@@ -380,7 +377,6 @@ struct AppTargetInfo {
 
 // ---------- 共享状态模型 ----------
 final class AppModel: ObservableObject {
-    @Published var desktopApp: AppTargetInfo
     @Published var geminiApp: AppTargetInfo
 
     @Published var statusLine: String = "正在检测代理状态…"
@@ -391,11 +387,8 @@ final class AppModel: ObservableObject {
 
     // 代理设置表单
     @Published var host: String = "127.0.0.1"
-    @Published var port: String = "7890"
+    @Published var port: String = "7897"
     @Published var proxyType: String = "auto"
-    @Published var disableQuic: Bool = true
-    @Published var keychainFlags: Bool = true
-    @Published var disableUpdater: Bool = false
     @Published var directFallback: Bool = false
     @Published var updateWatchdog: Bool = true
     @Published var autoDisableSniOnQuit: Bool = true
@@ -446,9 +439,6 @@ final class AppModel: ObservableObject {
             host: host,
             port: port,
             proxyType: proxyType,
-            disableQuic: disableQuic,
-            keychainFlags: keychainFlags,
-            disableUpdater: disableUpdater,
             directFallback: directFallback,
             updateWatchdog: updateWatchdog,
             autoDisableSniOnQuit: autoDisableSniOnQuit
@@ -486,14 +476,6 @@ final class AppModel: ObservableObject {
     }
 
     init() {
-        self.desktopApp = AppModel.makeInitialInfo(
-            target: "desktop",
-            title: "Antigravity",
-            archLabel: "Electron",
-            bundleId: "com.google.antigravity",
-            appFileName: "Antigravity.app",
-            fallbackSymbol: "chevron.left.forwardslash.chevron.right"
-        )
         self.geminiApp = AppModel.makeInitialInfo(
             target: "gemini",
             title: "Gemini",
@@ -559,16 +541,25 @@ final class AppModel: ObservableObject {
                 guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
                 let bid = app.bundleIdentifier ?? ""
                 let bname = app.bundleURL?.lastPathComponent ?? ""
-                if bid == "com.google.antigravity" || bid == "com.google.GeminiMacOS" ||
-                    bname == "Antigravity.app" || bname == "Gemini.app" {
+                if bid == "com.google.GeminiMacOS" || bname == "Gemini.app" {
                     self?.refreshApps()
                 }
             }
             workspaceObservers.append(obs)
         }
+        let wakeObs = nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                guard let self else { return }
+                self.refreshStatus()
+                self.refreshSniStatus()
+                self.refreshTunnelStatus(ensureAfter: true)
+            }
+        }
+        workspaceObservers.append(wakeObs)
     }
 
     func startup() {
+        cleanupLegacyDesktopWatchdogs()
         loadSettings()
         refreshApps()
         refreshStatus()
@@ -577,8 +568,19 @@ final class AppModel: ObservableObject {
         startTunnelTimer()
     }
 
-    func info(for target: String) -> AppTargetInfo {
-        target == "desktop" ? desktopApp : geminiApp
+    private func cleanupLegacyDesktopWatchdogs() {
+        DispatchQueue.global(qos: .utility).async {
+            let res = AGP.runProcessWithStatus("/bin/launchctl", ["list"])
+            guard res.status == 0 else { return }
+            for line in res.output.components(separatedBy: .newlines) {
+                let cols = line.split(whereSeparator: { $0 == "\t" || $0 == " " })
+                guard cols.count >= 3 else { continue }
+                let label = String(cols[2])
+                if label.hasPrefix("io.github.antigravity-proxy.watchdog.desktop.") {
+                    _ = AGP.runProcessWithStatus("/bin/launchctl", ["remove", label])
+                }
+            }
+        }
     }
 
     func isBusy(_ key: String) -> Bool {
@@ -586,7 +588,7 @@ final class AppModel: ObservableObject {
     }
 
     var isAnyDiagnosticBusy: Bool {
-        busy.contains("doctor") || busy.contains("ip") || busy.contains("upd-desktop") || busy.contains("upd-gemini") || busy.contains("sni")
+        busy.contains("doctor") || busy.contains("ip") || busy.contains("sni")
     }
 
     func refreshAll() {
@@ -598,31 +600,21 @@ final class AppModel: ObservableObject {
 
     func refreshApps() {
         // 刷新路径与图标（兼容运行期间新安装/卸载）
-        desktopApp.bundlePath = AppModel.resolveAppPath(appFileName: desktopApp.appFileName)
-        desktopApp.version = desktopApp.bundlePath.flatMap { AppModel.readBundleVersion(appPath: $0) }
-        if let p = desktopApp.bundlePath { desktopApp.icon = NSWorkspace.shared.icon(forFile: p) }
-
         geminiApp.bundlePath = AppModel.resolveAppPath(appFileName: geminiApp.appFileName)
         geminiApp.version = geminiApp.bundlePath.flatMap { AppModel.readBundleVersion(appPath: $0) }
         if let p = geminiApp.bundlePath { geminiApp.icon = NSWorkspace.shared.icon(forFile: p) }
 
-        let desktopInstalled = desktopApp.bundlePath != nil
         let geminiInstalled = geminiApp.bundlePath != nil
 
         let running = NSWorkspace.shared.runningApplications
-        let desktopPids = running.filter {
-            $0.bundleIdentifier == desktopApp.bundleId || $0.bundleURL?.lastPathComponent == desktopApp.appFileName
-        }.map { $0.processIdentifier }
         let geminiPids = running.filter {
             $0.bundleIdentifier == geminiApp.bundleId || $0.bundleURL?.lastPathComponent == geminiApp.appFileName
         }.map { $0.processIdentifier }
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let dState = AppModel.computeRunState(installed: desktopInstalled, pids: desktopPids)
             let gState = AppModel.computeRunState(installed: geminiInstalled, pids: geminiPids)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.desktopApp.runState = dState
                 self.geminiApp.runState = gState
             }
         }
@@ -633,7 +625,7 @@ final class AppModel: ObservableObject {
         if pids.isEmpty { return .stopped }
         let pidList = pids.map(String.init).joined(separator: ",")
         let out = AGP.runProcess("/bin/ps", ["-E", "-p", pidList])
-        let hasProxy = out.contains("HTTPS_PROXY=") || out.contains("--proxy-server=")
+        let hasProxy = out.contains("HTTPS_PROXY=")
         return hasProxy ? .runningProxied : .runningDirect
     }
 
@@ -665,23 +657,21 @@ final class AppModel: ObservableObject {
             let path = AGP.configPath()
             let cfg = AGPConfig.loadDict(path: path)
             let proxy = AGPConfig.nested(cfg, "proxy")
-            let routing = AGPConfig.nested(cfg, "routing")
             let launch = AGPConfig.nested(cfg, "launch")
             let geminiSni = AGPConfig.nested(cfg, "gemini_sni")
+            let proxyPort = proxy["port"] as? Int ?? 7897
             let snap = ProxySettingsSnapshot(
                 host: proxy["host"] as? String ?? "127.0.0.1",
-                port: String(proxy["port"] as? Int ?? 7890),
+                port: String(proxyPort),
                 proxyType: proxy["type"] as? String ?? "auto",
-                disableQuic: routing["disable_quic"] as? Bool ?? true,
-                keychainFlags: launch["keychain_flags"] as? Bool ?? true,
-                disableUpdater: launch["disable_updater"] as? Bool ?? false,
                 directFallback: launch["direct_fallback"] as? Bool ?? false,
                 updateWatchdog: launch["update_watchdog"] as? Bool ?? true,
                 autoDisableSniOnQuit: geminiSni["auto_disable_on_quit"] as? Bool ?? true
             )
+            let defaultLocalPort = (1...65535).contains(proxyPort) ? String(proxyPort) : "7897"
             // 只读 schema v3 的 tunnels 数组；旧 remote_ssh 的迁移交给 CLI，GUI 不读也不写
             let tunnelItems = cfg["tunnels"] as? [[String: Any]] ?? []
-            let tunnelRows = AppModel.tunnelRowsFromConfig(tunnelItems)
+            let tunnelRows = AppModel.tunnelRowsFromConfig(tunnelItems, defaultLocalPort: defaultLocalPort)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.resolvedConfigPath = path
@@ -694,8 +684,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // 从 etc/config.json 的 tunnels 数组读出可编辑行（重复 id 只保留第一条）
-    private static func tunnelRowsFromConfig(_ items: [[String: Any]]) -> [TunnelRow] {
+    // 从 config.json 的 tunnels 数组读出可编辑行（重复 id 只保留第一条）
+    private static func tunnelRowsFromConfig(_ items: [[String: Any]], defaultLocalPort: String) -> [TunnelRow] {
         func text(_ value: Any?) -> String {
             if let s = value as? String { return s }
             if let n = value as? NSNumber { return n.stringValue }
@@ -722,7 +712,7 @@ final class AppModel: ObservableObject {
                 state: "stopped",
                 pid: "",
                 remoteForwardPort: forward.isEmpty ? "7897" : forward,
-                localProxyPort: local.isEmpty ? "7897" : local,
+                localProxyPort: (local.isEmpty || local == "0") ? defaultLocalPort : local,
                 remoteEnv: .unknown,
                 isNew: false
             ))
@@ -734,9 +724,6 @@ final class AppModel: ObservableObject {
         host = s.host
         port = s.port
         proxyType = s.proxyType
-        disableQuic = s.disableQuic
-        keychainFlags = s.keychainFlags
-        disableUpdater = s.disableUpdater
         directFallback = s.directFallback
         updateWatchdog = s.updateWatchdog
         autoDisableSniOnQuit = s.autoDisableSniOnQuit
@@ -760,22 +747,18 @@ final class AppModel: ObservableObject {
         let snap = currentSnapshot
         let path = resolvedConfigPath
         let isSniOn = sniEnabled
+        let hasOnlineTunnels = tunnelRows.contains { $0.isOnline }
         busy.insert("save")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var cfg = AGPConfig.loadDict(path: path)
             var proxy = AGPConfig.nested(cfg, "proxy")
+            let oldPort = proxy["port"] as? Int ?? 7897
             proxy["host"] = snap.host
             proxy["port"] = portInt
             proxy["type"] = snap.proxyType
             cfg["proxy"] = proxy
 
-            var routing = AGPConfig.nested(cfg, "routing")
-            routing["disable_quic"] = snap.disableQuic
-            cfg["routing"] = routing
-
             var launch = AGPConfig.nested(cfg, "launch")
-            launch["keychain_flags"] = snap.keychainFlags
-            launch["disable_updater"] = snap.disableUpdater
             launch["direct_fallback"] = snap.directFallback
             launch["update_watchdog"] = snap.updateWatchdog
             cfg["launch"] = launch
@@ -784,20 +767,45 @@ final class AppModel: ObservableObject {
             geminiSni["auto_disable_on_quit"] = snap.autoDisableSniOnQuit
             cfg["gemini_sni"] = geminiSni
 
+            var syncedTunnels = false
+            if portInt > 0 && portInt != oldPort, var tunnels = cfg["tunnels"] as? [[String: Any]] {
+                for i in tunnels.indices {
+                    let curLocal = tunnels[i]["local_proxy_port"] as? Int ?? 0
+                    if curLocal == 0 || curLocal == oldPort {
+                        tunnels[i]["local_proxy_port"] = portInt
+                        syncedTunnels = true
+                    }
+                }
+                if syncedTunnels {
+                    cfg["tunnels"] = tunnels
+                }
+            }
+
             let err = AGPConfig.saveDict(cfg, path: path)
-            var sniNote = ""
+            var extraNote = ""
             if err.isEmpty && isSniOn {
-                let res = AGP.run(["gemini-sni", "enable"])
-                if !res.isEmpty { sniNote = "\n" + res }
+                if portInt == 0 {
+                    let res = AGP.run(["gemini-sni", "disable"])
+                    if !res.isEmpty { extraNote += "\n" + res }
+                } else {
+                    let res = AGP.run(["gemini-sni", "enable"])
+                    if !res.isEmpty { extraNote += "\n" + res }
+                }
+            }
+            if err.isEmpty && syncedTunnels && hasOnlineTunnels {
+                extraNote += "\n已同步未自定义的隧道本地代理端口为 \(portInt)（在线隧道请停止后重连生效）"
             }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy.remove("save")
                 if err.isEmpty {
                     self.savedSnapshot = snap
-                    self.outputText = "设置已保存: \(path)\(sniNote)\n（对运行中的应用请点击对应卡片的「重启代理」生效）"
+                    self.outputText = "设置已保存: \(path)\(extraNote)\n（对运行中的 Gemini 请点击「重启代理」生效）"
                     self.refreshStatus()
                     self.refreshSniStatus()
+                    if syncedTunnels {
+                        self.refreshTunnelList()
+                    }
                 } else {
                     self.settingsError = err
                     self.outputText = err
@@ -1012,20 +1020,19 @@ final class AppModel: ObservableObject {
         savedTunnelConfigs = saved
     }
 
-    // 定时刷新：每 30 秒刷新隧道状态，并按需 ensure（幂等，未在线才拉起）
+    // 定时刷新：每 30 秒刷新隧道状态，并在状态回填后按需 ensure（幂等，未在线才拉起）
     private func startTunnelTimer() {
         tunnelTimer?.invalidate()
         let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.refreshTunnelStatus()
-            self.ensureTunnelsIfNeeded()
+            self.refreshTunnelStatus(ensureAfter: true)
         }
         RunLoop.main.add(timer, forMode: .common)
         tunnelTimer = timer
     }
 
     // tunnel status --json：聚合数组，回填每行的运行态
-    func refreshTunnelStatus() {
+    func refreshTunnelStatus(ensureAfter: Bool = false) {
         if tunnelStatusRefreshing || tunnelListRefreshing || isTunnelActionBusy { return }
         tunnelStatusRefreshing = true
         AGP.runAsync(["tunnel", "status", "--json"]) { [weak self] out in
@@ -1038,6 +1045,9 @@ final class AppModel: ObservableObject {
                 self.tunnelWantedIds.insert(row.id)
                 let force = row.remoteEnv == .unknown || !wasOnline.contains(row.id)
                 self.probeRemoteEnvIfDue(id: row.id, force: force)
+            }
+            if ensureAfter {
+                self.ensureTunnelsIfNeeded()
             }
         }
     }
@@ -1140,12 +1150,13 @@ final class AppModel: ObservableObject {
     // 用户本次会话明确启动过的隧道（离线时不会被自动拉起；打开应用默认断开）
     private var tunnelWantedIds: Set<String> = []
 
-    // 30 秒定时任务：只对「本次会话启动过 + 自动重连 + 未在线」的隧道逐条 ensure
+    // 30 秒定时任务：只对「本次会话启动过 + 自动重连 + 未暂停 + 未在线」的隧道逐条 ensure
     private func ensureTunnelsIfNeeded() {
         for row in tunnelRows {
-            guard tunnelWantedIds.contains(row.id), row.autoReconnect, !row.isOnline else { continue }
+            guard tunnelWantedIds.contains(row.id), row.autoReconnect, !row.paused, !row.isOnline else { continue }
             let host = row.host.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !host.isEmpty else { continue }
+            let user = row.user.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !host.isEmpty, !user.isEmpty else { continue }
             let id = row.id
             guard !tunnelEnsureInFlightIds.contains(id), !isTunnelRowBusy(id) else { continue }
             tunnelEnsureInFlightIds.insert(id)
@@ -1169,6 +1180,7 @@ final class AppModel: ObservableObject {
         guard !busy.contains(busyKey) else { return }
         busy.insert(busyKey)
         if subcommand == ["start"] { setTunnelRemoteEnv(id: id, .unknown) }
+        if subcommand.first == "stop" { tunnelWantedIds.remove(id) }
         tunnelError = ""
         tunnelOutputFailed = false
         tunnelOutput = "【\(row.displayName)】正在\(title)…"
@@ -1209,34 +1221,6 @@ final class AppModel: ObservableObject {
             if let r = self.tunnelRows.first(where: { $0.id == id }), r.isOnline {
                 self.refreshTunnelRemoteEnv(id: id)
             }
-        }
-    }
-
-    // 守护进程是全局的一个 LaunchAgent，守护所有隧道
-    private func runTunnelGlobalAction(_ title: String, args: [String]) {
-        let busyKey = "tunnel-agent"
-        guard !busy.contains(busyKey) else { return }
-        busy.insert(busyKey)
-        tunnelError = ""
-        tunnelOutputFailed = false
-        tunnelOutput = "正在\(title)…"
-        AGP.runAsyncResult(args) { [weak self] status, out in
-            guard let self else { return }
-            self.busy.remove(busyKey)
-            let body = out.isEmpty ? "（无输出，exit \(status)）" : out
-            self.tunnelOutput = "\(title)（exit \(status)）\n" + body
-            self.tunnelOutputFailed = status != 0
-            if status != 0 { self.tunnelOutputExpanded = true }
-            if status == 0 {
-                self.tunnelError = ""
-            } else {
-                let lines = out.components(separatedBy: .newlines)
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                let failedLine = lines.first { $0.contains("✘") }
-                let firstLine = lines.first { !$0.isEmpty }
-                self.tunnelError = "\(title)失败：" + (failedLine ?? firstLine ?? "exit \(status)")
-            }
-            self.refreshTunnelList()
         }
     }
 
@@ -1366,6 +1350,12 @@ final class AppModel: ObservableObject {
         guard !busy.contains("tunnel-save") else { return }
         busy.insert("tunnel-save")
         let path = resolvedConfigPath
+        let defaultLocalPort: Int = {
+            if let p = Int(self.port.trimmingCharacters(in: .whitespacesAndNewlines)), (1...65535).contains(p) {
+                return p
+            }
+            return 7897
+        }()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var cfg = AGPConfig.loadDict(path: path)
             var list = (cfg["tunnels"] as? [[String: Any]]) ?? []
@@ -1388,7 +1378,7 @@ final class AppModel: ObservableObject {
                     "user": user,
                     "identity_file": "",
                     "remote_forward_port": 7897,
-                    "local_proxy_port": 7897,
+                    "local_proxy_port": defaultLocalPort,
                     "keepalive_seconds": 30,
                     "control_persist": "12h",
                     "auto_reconnect": row.autoReconnect
@@ -1425,6 +1415,12 @@ final class AppModel: ObservableObject {
             stamp += 1
             newId = "t" + String(stamp)
         }
+        let defaultLocalPortStr: String = {
+            if let p = Int(port.trimmingCharacters(in: .whitespacesAndNewlines)), (1...65535).contains(p) {
+                return String(p)
+            }
+            return "7897"
+        }()
         tunnelRows.append(TunnelRow(
             id: newId,
             name: "",
@@ -1436,12 +1432,12 @@ final class AppModel: ObservableObject {
             state: "stopped",
             pid: "",
             remoteForwardPort: "7897",
-            localProxyPort: "7897",
+            localProxyPort: defaultLocalPortStr,
             remoteEnv: .unknown,
             isNew: true
         ))
         tunnelOutputFailed = false
-        tunnelOutput = "已添加一条新隧道（未保存）。填写服务器与用户名后点「保存全部」；新行默认端口 22、远端/本机转发 7897、守护 12h。"
+        tunnelOutput = "已添加一条新隧道（未保存）。填写服务器与用户名后点「保存全部」；新行默认端口 22、远端转发 7897、本机代理 \(defaultLocalPortStr)、守护 12h。"
     }
 
     // 删除：在线的先 stop（避免留下没人管的 ssh 主连接），再从列表移除并保存
@@ -1512,6 +1508,12 @@ final class AppModel: ObservableObject {
         }
         let rowsToSave = normalizedRows
         let path = resolvedConfigPath
+        let defaultLocalPort: Int = {
+            if let p = Int(self.port.trimmingCharacters(in: .whitespacesAndNewlines)), (1...65535).contains(p) {
+                return p
+            }
+            return 7897
+        }()
         busy.insert("tunnel-save")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var cfg = AGPConfig.loadDict(path: path)
@@ -1535,7 +1537,7 @@ final class AppModel: ObservableObject {
                 if item["keepalive_seconds"] == nil { item["keepalive_seconds"] = 30 }
                 if item["control_persist"] == nil { item["control_persist"] = "12h" }
                 if item["remote_forward_port"] == nil { item["remote_forward_port"] = 7897 }
-                if item["local_proxy_port"] == nil { item["local_proxy_port"] = 7897 }
+                if item["local_proxy_port"] == nil { item["local_proxy_port"] = defaultLocalPort }
                 output.append(item)
             }
             cfg["tunnels"] = output
@@ -1597,7 +1599,7 @@ struct ContentView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 10) {
                 headerSection
-                appsRowSection
+                geminiAppSection
                 geminiSniSection
                 tunnelSection
                 settingsSection
@@ -1608,7 +1610,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 640, idealWidth: 700, maxWidth: .infinity,
-               minHeight: 640, idealHeight: 685, maxHeight: .infinity,
+               minHeight: 560, idealHeight: 620, maxHeight: .infinity,
                alignment: .topLeading)
         .alert("撤销 Gemini 443 通道授权？", isPresented: $model.showUninstallSniConfirm) {
             Button("确认撤销并清理", role: .destructive) {
@@ -1682,56 +1684,46 @@ struct ContentView: View {
         }
     }
 
-    // 2. 双应用卡片行（严格等宽、内含原生应用图标）
-    private var appsRowSection: some View {
-        HStack(spacing: 10) {
-            appCard(model.desktopApp)
-            appCard(model.geminiApp)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func appCard(_ info: AppTargetInfo) -> some View {
+    // 2. Gemini 桌面版卡片（单张全宽横向布局）
+    private var geminiAppSection: some View {
+        let info = model.geminiApp
         let opKey = info.target + "-op"
         let isOpBusy = model.isBusy(opKey)
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(nsImage: info.icon)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 42, height: 42)
-                    .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
+        return HStack(alignment: .center, spacing: 12) {
+            Image(nsImage: info.icon)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 42, height: 42)
+                .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
 
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
                     Text(info.title)
                         .font(.headline)
                         .lineLimit(1)
-                    Text(subtitleText(for: info))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    statusBadge(info.runState)
                 }
-
-                Spacer(minLength: 4)
-
-                statusBadge(info.runState)
+                Text(subtitleText(for: info))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
 
-            // 两个动作按钮等宽、居中，两侧与中间留白，不占满整行
-            HStack(spacing: 12) {
+            Spacer(minLength: 8)
+
+            HStack(spacing: 10) {
                 primaryButton(for: info, busy: isOpBusy)
-                    .frame(width: 132)
+                    .frame(width: 124)
                 Button(action: { model.stopApp(info.target) }) {
                     buttonLabel("退出", busy: false)
                 }
                 .buttonStyle(.bordered)
-                .frame(width: 132)
+                .frame(width: 88)
                 .disabled(isOpBusy || !info.runState.isRunning)
             }
-            .frame(maxWidth: .infinity)
         }
         .cardStyle()
     }
@@ -1995,6 +1987,10 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity)
 
+            Text("供 Gemini 桌面版、OAuth 443 通道、远端 SSH 隧道与体检共用（0 = 全部直连）")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+
             if !model.settingsError.isEmpty {
                 Text(model.settingsError)
                     .font(.caption)
@@ -2004,25 +2000,13 @@ struct ContentView: View {
             Divider()
 
             LazyVGrid(columns: toggleColumns, alignment: .leading, spacing: 6) {
-                Toggle("禁用 QUIC（防 UDP 绕过）", isOn: $model.disableQuic)
+                Toggle("Gemini 更新重启看护（自动恢复代理）", isOn: $model.updateWatchdog)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .help("向 Antigravity 注入 --disable-quic，使 HTTP/3 回落 TCP 走代理")
-
-                Toggle("更新重启看护（自动恢复代理）", isOn: $model.updateWatchdog)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help("应用内更新重启若丢失代理环境，自动结束新实例并用代理重开")
-
-                Toggle("禁用钥匙串弹窗（Antigravity）", isOn: $model.keychainFlags)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help("注入 --use-mock-keychain --password-store=basic 避免重复授权弹窗")
+                    .help("Gemini 应用内更新重启若丢失代理环境，自动结束新实例并用代理重开")
 
                 Toggle("代理不可达时直连兜底", isOn: $model.directFallback)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .help("本地代理端口不可达时允许自动降级为直连启动")
-
-                Toggle("禁用应用内更新（Antigravity）", isOn: $model.disableUpdater)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help("设置 ELECTRON_NO_UPDATER=1，防止应用自动后台下载更新")
+                    .help("本地代理端口不可达时允许自动降级为直连启动 Gemini")
 
                 Toggle("退出 GUI 时自动还原 443 通道", isOn: $model.autoDisableSniOnQuit)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2432,13 +2416,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 685),
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 620),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         win.title = "Antigravity Proxy"
-        win.minSize = NSSize(width: 640, height: 640)
+        win.minSize = NSSize(width: 640, height: 560)
         win.maxSize = NSSize(width: 1000, height: 1080)
         win.contentView = NSHostingView(rootView: ContentView(model: model))
         win.delegate = self
@@ -2563,8 +2547,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         statusSummary.isEnabled = false
         menu.addItem(statusSummary)
 
-        menu.addItem(.separator())
-        addAppItems(menu: menu, info: model.desktopApp)
+        let tunnelSummary = NSMenuItem(title: "远端隧道: \(model.tunnelSummaryLabel)", action: nil, keyEquivalent: "")
+        tunnelSummary.isEnabled = false
+        menu.addItem(tunnelSummary)
+
         menu.addItem(.separator())
         addAppItems(menu: menu, info: model.geminiApp)
         menu.addItem(.separator())
@@ -2724,13 +2710,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // ---------- 免责声明 / 应用信息 / 协议 / 更新 ----------
     static let disclaimerText = """
-    本工具仅用于在你自己的设备上为 AI 桌面应用配置本地代理与远端 SSH 隧道：不提供任何代理线路，不修改应用本体，也不替代任何官方客户端。
+    本工具仅用于在你自己的设备上为 Gemini 桌面版配置本地代理、OAuth 443 通道与远端 SSH 隧道：不提供任何代理线路，不修改应用本体，也不替代任何官方客户端。
 
     关于 443 端口与管理员授权（重要）
     Gemini 的 OAuth 443 透传通道需要在 /etc/hosts 写入回环映射、在 /usr/local 安装助手进程，并写入 sudoers 白名单以便免密启停。启用该通道时，系统会要求你输入管理员密码。是否执行、执行后的任何后果（包括但不限于系统改动、网络行为与合规风险）由你自行决定并承担；如不接受，请不要启用该通道。
 
     其他风险
-    代理与隧道会改变应用的网络出口，可能影响账号安全策略与所在地区法律法规；请自行评估并遵守 Antigravity / Gemini / Google 的服务条款以及当地法律。
+    代理与隧道会改变应用的网络出口，可能影响账号安全策略与所在地区法律法规；请自行评估并遵守 Gemini / Google 的服务条款以及当地法律。
 
     本软件按 BSD-2-Clause 许可“按原样”提供，不附带任何担保。
     """

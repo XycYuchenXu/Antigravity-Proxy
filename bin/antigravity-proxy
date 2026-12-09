@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# bin/antigravity-proxy — 主入口（本机构建版：仅 Antigravity 桌面版 + Gemini 桌面版）
-# macOS 原生实现：等价 yuaotian/antigravity-proxy 的核心业务
-# （仅代理目标应用进程 / 免 TUN / 免管理员 / 免修改系统），
-# 并吸收 OpsinTech/AntigravityProxyLauncher 的目标集与稳定性实践。
+# bin/antigravity-proxy — 主入口（Gemini 桌面版代理 + 443 OAuth 通道 + 远端 SSH 隧道）
+# 新版 Antigravity 已原生支持免 TUN 代理，本工具不再接管 Antigravity 桌面端。
 set -euo pipefail
 
 SCRIPT_PATH="${BASH_SOURCE[0]}"
@@ -21,15 +19,15 @@ source "$AGP_ROOT/lib/ssh-tunnel-remote.sh"
 
 usage() {
   cat <<'USG'
-antigravity-proxy (macOS) — 让 Antigravity / Gemini 桌面版不开 TUN 也能走代理
+antigravity-proxy (macOS) — Gemini 桌面版免 TUN 代理、443 OAuth 通道与远端 SSH 隧道
 
 用法: antigravity-proxy <命令> [参数]
 
 命令:
-  launch [desktop|gemini] [-- args...]
-      以代理模式启动目标应用（默认自动选择；-- 后参数透传）
-  stop [desktop|gemini|auto]
-      优雅退出目标应用（--force 或 AGP_FORCE_STOP=1 强制结束残留进程）
+  launch [gemini] [-- args...]
+      以代理模式启动 Gemini 桌面版（-- 后参数透传）
+  stop [gemini] [--force]
+      优雅退出 Gemini 桌面版（--force 或 AGP_FORCE_STOP=1 强制结束残留进程）
   doctor       只读体检：应用/配置/代理连通/出口 IP/Gemini API 可达性
   status       状态总览（等效原版 IDE 插件状态栏）
   ip           显示代理出口 IP 与 Gemini API 可达性
@@ -124,17 +122,16 @@ cmd_status() {
   local host port
   host="$(agp_cfg_get proxy.host 127.0.0.1)"
   port="$(agp_cfg_get proxy.port 0)"
-  local ags gms
-  ags="$(agp_format_app_state "$(agp_target_proxy_state desktop)")"
+  local gms
   gms="$(agp_format_app_state "$(agp_target_proxy_state gemini)")"
   if [ "$port" = "0" ]; then
     printf '代理已禁用（port=0，全部直连）\n'
-    printf '进程: Antigravity %s | Gemini %s\n' "$ags" "$gms"
+    printf '进程: Gemini %s\n' "$gms"
     return 0
   fi
   if ! agp_probe_tcp "$host" "$port" 2; then
     printf '代理 %s:%s 不可达\n' "$host" "$port"
-    printf '进程: Antigravity %s | Gemini %s\n' "$ags" "$gms"
+    printf '进程: Gemini %s\n' "$gms"
     printf '远端隧道: %s\n' "$(agp_tunnel_state_label 2>/dev/null || echo 未运行)"
     return 1
   fi
@@ -148,7 +145,7 @@ cmd_status() {
     *'"authorized":true'*)     sni_state="已授权(关闭)" ;;
   esac
   printf '代理 %s:%s（%s）可达 | 出口 IP: %s\n' "$host" "$port" "$proto" "${ip:-获取失败}"
-  printf '进程: Antigravity %s | Gemini %s | 443通道 %s\n' "$ags" "$gms" "$sni_state"
+  printf '进程: Gemini %s | 443通道 %s\n' "$gms" "$sni_state"
   printf '远端隧道: %s\n' "$(agp_tunnel_state_label 2>/dev/null || echo 未运行)"
 }
 
@@ -167,24 +164,18 @@ cmd_doctor() {
   local t p any="0" shown
   while IFS="$(printf '\t')" read -r t p; do
     case "$t" in
-      desktop) shown="Antigravity" ;;
       gemini)  shown="Gemini" ;;
+      *)       shown="$t" ;;
     esac
     printf '      [%s] %s\n' "$shown" "$p"; any="1"
   done <<EOF
 $(agp_detect_apps)
 EOF
-  [ "$any" = "1" ] || printf '      （未发现目标应用）\n'
+  [ "$any" = "1" ] || printf '      （未发现 Gemini.app）\n'
 
   printf '[4/6] 运行状态:\n'
-  local ags gms has_direct="0" has_proxied="0"
-  ags="$(agp_target_proxy_state desktop)"
+  local gms has_direct="0" has_proxied="0"
   gms="$(agp_target_proxy_state gemini)"
-  case "$ags" in
-    proxied) has_proxied="1"; ok "      Antigravity 已在代理模式下运行" ;;
-    direct)  has_direct="1"; warn "      Antigravity 正在以直连模式运行（未带代理，需退出后用本工具重开）" ;;
-    *)       ok "      Antigravity 未运行" ;;
-  esac
   case "$gms" in
     proxied) has_proxied="1"; ok "      Gemini 已在代理模式下运行" ;;
     direct)  has_direct="1"; warn "      Gemini 正在以直连模式运行（未带代理，需退出后用本工具重开）" ;;
@@ -242,7 +233,7 @@ EOF
   if [ "$has_direct" = "1" ]; then
     warn "=== 结论: 配置就绪，但存在直连实例，需先退出后用代理启动 → $(basename "$SCRIPT_PATH") stop && $(basename "$SCRIPT_PATH") launch ==="
   elif [ "$has_proxied" = "1" ]; then
-    ok "=== 结论: 配置就绪，目标应用已在代理模式下运行 ==="
+    ok "=== 结论: 配置就绪，Gemini 已在代理模式下运行 ==="
   else
     ok "=== 结论: 启动配置就绪。运行: $(basename "$SCRIPT_PATH") launch ==="
   fi

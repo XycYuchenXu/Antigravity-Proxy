@@ -72,7 +72,10 @@ for _p in "/Applications/Antigravity Proxy.app" \
   fi
 done
 
-# 0.4 旧版 LaunchAgent 守护清理（兼容历史安装；新版已移除该功能）+ 结束隧道连接
+# 0.4 旧版 LaunchAgent 守护清理 + 看护器清理 + 结束隧道连接
+for _wd in $(launchctl list 2>/dev/null | awk 'index($3, "io.github.antigravity-proxy.watchdog.") == 1 { print $3 }'); do
+  launchctl remove "$_wd" >/dev/null 2>&1 || true
+done
 TUNNEL_PLIST="$HOME/Library/LaunchAgents/io.github.antigravity-proxy.tunnel.plist"
 if [ -f "$TUNNEL_PLIST" ]; then
   launchctl unload "$TUNNEL_PLIST" >/dev/null 2>&1 || true
